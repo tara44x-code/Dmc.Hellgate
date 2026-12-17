@@ -2,6 +2,12 @@
 
 A fork of [DMC-Android](https://github.com/sindufha/DMC-Android) (MIT) by Sinn, tuned for landscape gaming tablets such as the REDMAGIC Astra (Snapdragon 8 Elite / Adreno 830). The recompiled game code and all engine work are upstream's; this fork changes the launcher and adds a trainer. You still need your own legally purchased PC copy of the game.
 
+## Download
+
+**https://github.com/tara44x-code/Dmc.Hellgate/releases/download/latest/Dmc.Hellgate.apk**
+
+Every push to `main` rebuilds it on GitHub (`.github/workflows/build-apk.yml`): the engine libraries come from the upstream v0.7.11 release APK (SHA-256 checked, packaged bit-exact) and this repo adds the launcher, theme, sounds and the trainer library. The link above always points at the newest build. Builds are signed with `android/hellgate.keystore`, so a new build installs over an older one. Keep this repository private.
+
 ## What changed
 
 | Area | Change | Files |
@@ -10,7 +16,7 @@ A fork of [DMC-Android](https://github.com/sindufha/DMC-Android) (MIT) by Sinn, 
 | Theme | Animated background that loops forever, silent, center-cropped for 16:10 | `LoopingVideoView.java`, `res/raw/hellgate_theme.mp4` |
 | Sounds | Click / focus / back sounds on every control, can be turned off in Controls | `UiSfx.java`, `res/raw/ui_*.wav` |
 | Tablet tuning | One tap picks the preset by chip: 8 Elite / 8 Gen 3 → High 1080p 60 FPS, 8 Gen 2 → Balanced 900p, others → 720p + Performance Boost | `LauncherActivity.applyTabletTuning()` |
-| Trainer | In-game ⚡ button opens a panel: value search (exact, unknown, increased, decreased, changed, unchanged), set once, or lock a value | `TrainerPanel.java`, `cpp/trainer.c`, `cpp/trainer_jni.c` |
+| Trainer | In-game ⚡ button opens a panel: value search (exact, unknown, increased, decreased, changed, unchanged), set once, or lock a value | `TrainerPanel.java`, `cpp/trainer/` (own library, finds the game memory at runtime) |
 | App id | `org.dmcrecomp.hellgate`, version `0.7.11-hellgate.1`, so it installs next to the original | `app/build.gradle` |
 
 ## Trainer: how it works
@@ -38,5 +44,7 @@ Checked:
 - New Java classes type-check against Android API stubs; every Java file in the package parses.
 - All layout ids and strings used in code exist; all XML parses.
 
-Not checked here (no Android SDK, NDK or game files in the build machine):
-- A full Gradle build and running the APK on a device.
+- The GitHub build compiles everything with the real Android SDK/NDK, and checks that the engine, DXVK and Turnip libraries are identical to upstream and that the trainer library is packaged.
+
+Not checked yet:
+- Running the APK on a device (needs the tablet and the game files).
