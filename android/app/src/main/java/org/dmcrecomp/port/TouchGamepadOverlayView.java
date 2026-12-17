@@ -296,6 +296,23 @@ public class TouchGamepadOverlayView extends View {
     private final RectF tmpRect     = new RectF();
 
     private float dp = 2.5f;
+
+    /* Dmc.Hellgate: user layout settings (Controls page). */
+    private float hudScale = 1.0f;     /* 0.7 .. 1.3 */
+    private float hudOpacity = 1.0f;   /* 0.3 .. 1.0 */
+    private boolean hapticsOn = true;
+
+    public void setHudLayout(float scale, float opacity, boolean haptics) {
+        hudScale = Math.max(0.6f, Math.min(1.4f, scale));
+        hudOpacity = Math.max(0.2f, Math.min(1.0f, opacity));
+        hapticsOn = haptics;
+        animate().cancel();
+        setAlpha(hudOpacity);
+        if (getWidth() > 0 && getHeight() > 0) {
+            onSizeChanged(getWidth(), getHeight(), getWidth(), getHeight());
+        }
+        invalidate();
+    }
     private float stickBaseX, stickBaseY, stickRadius;
     private float stickKnobX, stickKnobY;
     private RadialGradient stickBaseGrad;
@@ -454,8 +471,8 @@ public class TouchGamepadOverlayView extends View {
         mode = want;
         pushXInput();
         animate().cancel();
-        setAlpha(0.2f);
-        animate().alpha(1f).setDuration(180L).start();
+        setAlpha(0.2f * hudOpacity);
+        animate().alpha(hudOpacity).setDuration(180L).start();
         invalidate();
     }
 
@@ -598,7 +615,7 @@ public class TouchGamepadOverlayView extends View {
         super.onSizeChanged(w, h, oldw, oldh);
         if (w <= 0 || h <= 0) return;
 
-        float u = Math.min(w, h) / 10.0f;
+        float u = Math.min(w, h) / 10.0f * hudScale;
 
         /* Rounded corner path effect scaled cleanly to display size for curved wing paddles */
         CornerPathEffect wingCorner = new CornerPathEffect(u * 0.14f);
@@ -1399,6 +1416,10 @@ public class TouchGamepadOverlayView extends View {
         long now = SystemClock.uptimeMillis();
         c.pressed = true;
         c.pressedAtMs = now;
+        if (hapticsOn) {
+            performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY,
+                    android.view.HapticFeedbackConstants.FLAG_IGNORE_VIEW_SETTING);
+        }
 
         if (c.id == ID_MODE_CHIP) {
             return;

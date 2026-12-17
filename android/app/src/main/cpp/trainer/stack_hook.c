@@ -1,0 +1,136 @@
+/*
+ * Dmc.Hellgate: bigger host stacks for game threads.
+ *
+ * A REDMAGIC Astra crash report showed a game thread ("g01F0C1D0") dying with SIGSEGV
+ * because its host stack ran out ("stack pointer is not in a rw map; likely due to stack
+ * overflow"). The prebuilt engine (libDmCRecomp.so) asks for 8 MB per game thread. This file
+ * redirects the engine's import of pthread_attr_setstacksize (its GOT slot) to a wrapper that
+ * raises every request of 4 MB or more to 64 MB. Stacks are reserved lazily, so the cost is
+ * address space, not RAM. Nothing else in the engine is touched.
+ *
+ * Runs from JNI_OnLoad of libhellgate_trainer.so, which Java loads right after the engine and
+ * before the engine starts any game thread.
+ */
+#include <android/log.h>
+#include <dlfcn.h>
+#include <elf.h>
+#include <link.h>
+#include <pthread.h>
+#include <stdint.h>
+#include <string.h>
+#include <sys/mman.h>
+#include <unistd.h>
+
+#define SLOG(...) __android_log_print(ANDROID_LOG_INFO, "HellgateStack", __VA_ARGS__)
+
+#define BIG_THRESHOLD (4u * 1024u * 1024u)
+#define BIG_STACK     (64u * 1024u * 1024u)
+
+static int (*real_setstacksize)(pthread_attr_t *, size_t) = NULL;
+static volatile unsigned g_raised = 0;
+
+static int hg_setstacksize(pthread_attr_t *attr, size_t size) {
+    if (size >= BIG_THRESHOLD && size < BIG_STACK) {
+        size = BIG_STACK;
+        g_raised++;
+    }
+    return real_setstacksize(attr, size);
+}
+
+typedef struct {
+    const char *lib_suffix;
+    const char *symbol;
+    void       *replacement;
+    void      **original_out;
+    int         patched;
+} hook_req_t;
+
+static uintptr_t fix_ptr(uintptr_t v, uintptr_t base) {
+    /* glibc relocates d_ptr in memory, bionic leaves it as a file offset */
+    return (v < base) ? v + base : v;
+}
+
+static int patch_slot(void **slot, void *value) {
+    long ps = sysconf(_SC_PAGESIZE);
+    if (ps <= 0) ps = 4096;
+    uintptr_t page = (uintptr_t)slot & ~((uintptr_t)ps - 1);
+    if (mprotect((void *)page, (size_t)ps, PROT_READ | PROT_WRITE) != 0) return -1;
+    *slot = value;
+    __builtin___clear_cache((char *)slot, (char *)slot + sizeof(void *));
+    mprotect((void *)page, (size_t)ps, PROT_READ);   /* back to RELRO read-only */
+    return 0;
+}
+
+static int phdr_cb(struct dl_phdr_info *info, size_t size, void *data) {
+    (void)size;
+    hook_req_t *req = (hook_req_t *)data;
+    if (!info->dlpi_name) return 0;
+    size_t nl = strlen(info->dlpi_name), sl = strlen(req->lib_suffix);
+    if (nl < sl || strcmp(info->dlpi_name + nl - sl, req->lib_suffix) != 0) return 0;
+
+    uintptr_t base = (uintptr_t)info->dlpi_addr;
+    const ElfW(Dyn) *dyn = NULL;
+    for (int i = 0; i < info->dlpi_phnum; i++) {
+        if (info->dlpi_phdr[i].p_type == PT_DYNAMIC) {
+            dyn = (const ElfW(Dyn) *)(base + info->dlpi_phdr[i].p_vaddr);
+            break;
+        }
+    }
+    if (!dyn) return 0;
+
+    const ElfW(Sym) *symtab = NULL;
+    const char *strtab = NULL;
+    uintptr_t jmprel = 0, rela = 0;
+    size_t jmprelsz = 0, relasz = 0;
+    for (const ElfW(Dyn) *d = dyn; d->d_tag != DT_NULL; d++) {
+        switch (d->d_tag) {
+            case DT_SYMTAB:   symtab = (const ElfW(Sym) *)fix_ptr(d->d_un.d_ptr, base); break;
+            case DT_STRTAB:   strtab = (const char *)fix_ptr(d->d_un.d_ptr, base); break;
+            case DT_JMPREL:   jmprel = fix_ptr(d->d_un.d_ptr, base); break;
+            case DT_PLTRELSZ: jmprelsz = d->d_un.d_val; break;
+            case DT_RELA:     rela = fix_ptr(d->d_un.d_ptr, base); break;
+            case DT_RELASZ:   relasz = d->d_un.d_val; break;
+            default: break;
+        }
+    }
+    if (!symtab || !strtab) return 0;
+
+    const struct { uintptr_t p; size_t n; } tables[2] = { { jmprel, jmprelsz }, { rela, relasz } };
+    for (int t = 0; t < 2; t++) {
+        if (!tables[t].p) continue;
+        const ElfW(Rela) *r = (const ElfW(Rela) *)tables[t].p;
+        size_t count = tables[t].n / sizeof(ElfW(Rela));
+        for (size_t k = 0; k < count; k++) {
+            unsigned type = (unsigned)ELF64_R_TYPE(r[k].r_info);
+            if (type != R_AARCH64_JUMP_SLOT && type != R_AARCH64_GLOB_DAT
+#ifdef R_X86_64_JUMP_SLOT
+                && type != R_X86_64_JUMP_SLOT && type != R_X86_64_GLOB_DAT
+#endif
+                ) continue;
+            const char *name = strtab + symtab[ELF64_R_SYM(r[k].r_info)].st_name;
+            if (strcmp(name, req->symbol) != 0) continue;
+            void **slot = (void **)(base + r[k].r_offset);
+            if (*req->original_out == NULL) *req->original_out = *slot;
+            if (patch_slot(slot, req->replacement) == 0) req->patched++;
+        }
+    }
+    return req->patched ? 1 : 0;
+}
+
+/* Returns the number of patched slots (0 if the engine library or the import was not found). */
+int hellgate_install_stack_hook(const char *engine_lib_suffix) {
+    hook_req_t req = { engine_lib_suffix, "pthread_attr_setstacksize",
+                       (void *)hg_setstacksize, (void **)&real_setstacksize, 0 };
+    if (!real_setstacksize) {
+        /* fallback target if the slot still pointed at a lazy-binding stub */
+        void *libc = dlsym(RTLD_DEFAULT, "pthread_attr_setstacksize");
+        dl_iterate_phdr(phdr_cb, &req);
+        if (req.patched && real_setstacksize == NULL) real_setstacksize = libc;
+        if (req.patched && real_setstacksize == (void *)hg_setstacksize) real_setstacksize = libc;
+    }
+    SLOG("stack hook: %d slot(s) patched in %s (game threads >= 4 MB -> 64 MB)",
+         req.patched, engine_lib_suffix);
+    return req.patched;
+}
+
+unsigned hellgate_stack_raised_count(void) { return g_raised; }

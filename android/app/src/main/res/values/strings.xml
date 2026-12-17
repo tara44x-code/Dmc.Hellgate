@@ -80,4 +80,37 @@
 للدم والـ Devil Trigger: اختار «كسري» واضغط «قيمة مجهولة»، خلي عدو يضربك، اضغط «نقصت ▼»، وكرر.
 
 العناوين تتغير كل ما تفتح اللعبة من جديد، فلازم تربطها مرة ثانية.</string>
+    <string name="credit_upstream">Based on DMC-Android by Sinn (MIT License).</string>
+    <string name="section_hud">Touch Controls Layout</string>
+    <string name="hud_size_label">Button size</string>
+    <string name="hud_opacity_label">Button opacity</string>
+    <string name="pct_fmt">%1$d%%</string>
+    <string name="chk_haptics">Vibrate on button press</string>
+    <string name="section_saves">Save Backup</string>
+    <string name="saves_hint">Copies your saves and game settings into one .zip file you choose (for example in Downloads), and brings them back later.</string>
+    <string name="btn_backup">Back up saves</string>
+    <string name="btn_restore">Restore saves</string>
+    <string name="backup_done_fmt">Backup saved: %1$d files.</string>
+    <string name="restore_done_fmt">Restored %1$d files. Your old saves were kept in UserData.bak.</string>
+    <string name="restore_confirm">Replace the current saves with the ones in this backup? The current saves are moved to UserData.bak first.</string>
+    <string name="btn_replace">Replace</string>
+    <string name="btn_cancel">Cancel</string>
+    <string name="err_backup_empty">There are no saves yet. Play once first.</string>
+    <string name="err_backup_fmt">Could not complete: %1$s</string>
+    <string name="section_updates">Updates</string>
+    <string name="btn_check_update">Check for updates</string>
+    <string name="update_available_fmt">Version %1$s is available (you have %2$s).</string>
+    <string name="update_none">You have the latest version.</string>
+    <string name="update_failed">Could not check for updates. If the GitHub repository is private, open the download link while signed in to GitHub.</string>
+    <string name="btn_download">Download</string>
+    <string name="section_language">Language</string>
+    <string name="language_restart">The app restarts to change the language.</string>
+    <string name="chk_perf_details">Show temperature and battery next to FPS</string>
+    <string name="chk_auto_thermal">Auto thermal protection</string>
+    <string name="auto_thermal_hint">If the tablet overheats while playing, the next start uses one lower graphics preset.</string>
+    <string name="thermal_lowered_fmt">Last session overheated, so the preset was lowered to %1$s.</string>
+    <string name="thermal_hot_toast">The tablet is very hot. Lower the graphics preset or take a break.</string>
+    <string name="chk_screenshot_button">Show the 📷 screenshot button in game</string>
+    <string name="screenshot_saved">Screenshot saved to Pictures/Dmc.Hellgate</string>
+    <string name="screenshot_failed">Screenshot failed</string>
 </resources>

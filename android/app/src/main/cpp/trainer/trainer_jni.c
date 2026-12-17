@@ -8,6 +8,17 @@
 #define JNI_FN(name) Java_org_dmcrecomp_port_NativeEngineBridge_##name
 #define EXPORT __attribute__((visibility("default")))
 
+int hellgate_install_stack_hook(const char *engine_lib_suffix);
+
+/* Runs when Java loads libhellgate_trainer.so (right after libDmCRecomp.so, before the
+ * engine starts any game thread). */
+EXPORT JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *reserved) {
+    (void)vm; (void)reserved;
+    hellgate_install_stack_hook("/libDmCRecomp.so");
+    return JNI_VERSION_1_6;
+}
+
+
 EXPORT JNIEXPORT jlong JNICALL JNI_FN(nativeTrainerFirstScan)(JNIEnv *env, jclass c, jint type, jint bits) {
     (void)env; (void)c;
     return (jlong)trainer_first_scan((int)type, (uint32_t)bits);

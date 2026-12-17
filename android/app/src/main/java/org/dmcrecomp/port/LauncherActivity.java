@@ -3,6 +3,16 @@ package org.dmcrecomp.port;
 import android.Manifest;
 import android.app.Activity;
 import android.app.ActivityManager;
+import android.app.AlarmManager;
+import android.app.AlertDialog;
+import android.app.PendingIntent;
+import android.content.Context;
+import android.content.IntentFilter;
+import android.content.res.Configuration;
+import android.os.BatteryManager;
+import android.os.PowerManager;
+import android.view.PixelCopy;
+import android.widget.Toast;
 import android.content.ClipData;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -75,6 +85,18 @@ public class LauncherActivity extends Activity
     private static final String KEY_VK_DRIVER  = "vulkan_driver_id";
     private static final String KEY_UI_SOUNDS  = "ui_sounds";
     private static final String KEY_TRAINER_FAB = "trainer_fab";
+    /* Dmc.Hellgate extras: saved directly by their own controls */
+    private static final String KEY_LANG        = "ui_language";      /* system | en | ar */
+    private static final String KEY_HUD_SIZE    = "hud_size_pct";     /* 70..130 */
+    private static final String KEY_HUD_OPACITY = "hud_opacity_pct";  /* 30..100 */
+    private static final String KEY_HAPTICS     = "hud_haptics";
+    private static final String KEY_SHOT_FAB    = "screenshot_fab";
+    private static final String KEY_PERF_DETAIL = "perf_details";
+    private static final String KEY_AUTO_THERM  = "auto_thermal";
+    private static final String KEY_OVERHEATED  = "overheated_last_session";
+    private static final String KEY_UPD_LAST    = "update_check_ms";
+    private static final int REQ_BACKUP_SAVES   = 2101;
+    private static final int REQ_RESTORE_SAVES  = 2102;
     private static final int    CAM_SENS_MIN_X10 = 3;
     private static final int    CAM_SENS_DEF_X10 = 10;
 
@@ -123,6 +145,17 @@ public class LauncherActivity extends Activity
                 String text = (fps >= 0.5)
                         ? String.format(Locale.US, "%d FPS · %.1f ms", fpsRounded, 1000.0 / fps)
                         : "0 FPS";
+                int thermal = currentThermalStatus();
+                if (chkPerfDetails != null && chkPerfDetails.isChecked()) {
+                    text = text + batteryText() + (thermal >= PowerManager.THERMAL_STATUS_SEVERE ? " 🔥" : "");
+                }
+                if (thermal >= PowerManager.THERMAL_STATUS_SEVERE) {
+                    getSharedPreferences(PREFS_NAME, MODE_PRIVATE).edit().putBoolean(KEY_OVERHEATED, true).apply();
+                    if (!hotWarned) {
+                        hotWarned = true;
+                        Toast.makeText(LauncherActivity.this, R.string.thermal_hot_toast, Toast.LENGTH_LONG).show();
+                    }
+                }
                 txtFpsCounter.setText(text);
                 if (fps >= 50.0) {
                     txtFpsCounter.setTextColor(Color.parseColor("#4ADE80"));
@@ -180,6 +213,11 @@ public class LauncherActivity extends Activity
     private View btnTrainerFab;
     private FrameLayout trainerHost;
     private TrainerPanel trainerPanel;
+    private CheckBox chkHaptics, chkScreenshotButton, chkPerfDetails, chkAutoThermal;
+    private SeekBar seekHudSize, seekHudOpacity;
+    private TextView txtHudSizeValue, txtHudOpacityValue, txtUpdateStatus, txtSavesStatus;
+    private View btnScreenshotFab;
+    private boolean hotWarned = false;
 
     private String selectedGameDir;
     private boolean gameDirValid;
@@ -199,6 +237,23 @@ public class LauncherActivity extends Activity
     private int surfaceWidth  = 1280;
     private int surfaceHeight = 720;
     private boolean surfaceReady = false;
+
+    /** Applies the language chosen on the System page (system default, English or Arabic). */
+    @Override
+    protected void attachBaseContext(Context base) {
+        String lang = "system";
+        try {
+            lang = base.getSharedPreferences(PREFS_NAME, MODE_PRIVATE).getString(KEY_LANG, "system");
+        } catch (Exception ignored) { }
+        if ("en".equals(lang) || "ar".equals(lang)) {
+            Locale loc = new Locale(lang);
+            Locale.setDefault(loc);
+            Configuration cfg = new Configuration(base.getResources().getConfiguration());
+            cfg.setLocale(loc);
+            base = base.createConfigurationContext(cfg);
+        }
+        super.attachBaseContext(base);
+    }
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -838,6 +893,9 @@ public class LauncherActivity extends Activity
                 return;
             }
             validateGameDirAsync(resolved);
+        } else if ((requestCode == REQ_BACKUP_SAVES || requestCode == REQ_RESTORE_SAVES)
+                && resultCode == RESULT_OK && data != null && data.getData() != null) {
+            onSaveDocumentPicked(requestCode, data.getData());
         } else if (requestCode == REQ_PICK_DRIVER_ZIP && resultCode == RESULT_OK && data != null) {
             List<Uri> uris = new ArrayList<>();
             ClipData clip = data.getClipData();
@@ -1078,6 +1136,7 @@ public class LauncherActivity extends Activity
         setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
         closeTrainer();
         if (btnTrainerFab != null) btnTrainerFab.setVisibility(View.GONE);
+        if (btnScreenshotFab != null) btnScreenshotFab.setVisibility(View.GONE);
         TrainerPanel.forgetSession();
         if (themeVideo != null) themeVideo.resumePlayback();
     }
@@ -1192,6 +1251,11 @@ public class LauncherActivity extends Activity
                     btnTrainerFab.setVisibility(NativeEngineBridge.TRAINER_AVAILABLE
                             && chkTrainerButton.isChecked() ? View.VISIBLE : View.GONE);
                 }
+                if (btnScreenshotFab != null) {
+                    btnScreenshotFab.setVisibility(chkScreenshotButton.isChecked() ? View.VISIBLE : View.GONE);
+                }
+                applyHudLayout();
+                hotWarned = false;
                 startFpsOverlay();
                 txtEngineStatus.setText(message);
                 txtEngineStatus.setTextColor(getColor(R.color.status_ok));
@@ -1308,10 +1372,297 @@ public class LauncherActivity extends Activity
         btnTrainerFab.setOnClickListener(v -> openTrainer());
         trainerHost = findViewById(R.id.trainerHost);
 
+        initHellgateExtras();
+
         /* Click sound on every control of the launcher (listeners are not replaced). */
         sfx.attach(launcherContainer);
         showPage(-1);
         btnStart.requestFocus();
+    }
+
+    private SharedPreferences hgPrefs() {
+        return getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+    }
+
+    private void initHellgateExtras() {
+        final SharedPreferences sp = hgPrefs();
+
+        /* ---- touch HUD layout ---- */
+        seekHudSize = findViewById(R.id.seekHudSize);
+        seekHudOpacity = findViewById(R.id.seekHudOpacity);
+        txtHudSizeValue = findViewById(R.id.txtHudSizeValue);
+        txtHudOpacityValue = findViewById(R.id.txtHudOpacityValue);
+        chkHaptics = findViewById(R.id.chkHaptics);
+        chkScreenshotButton = findViewById(R.id.chkScreenshotButton);
+        seekHudSize.setProgress(Math.max(0, Math.min(60, sp.getInt(KEY_HUD_SIZE, 100) - 70)));
+        seekHudOpacity.setProgress(Math.max(0, Math.min(70, sp.getInt(KEY_HUD_OPACITY, 100) - 30)));
+        chkHaptics.setChecked(sp.getBoolean(KEY_HAPTICS, true));
+        chkScreenshotButton.setChecked(sp.getBoolean(KEY_SHOT_FAB, true));
+        updateHudLabels();
+        SeekBar.OnSeekBarChangeListener hudListener = new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar b, int p, boolean user) { updateHudLabels(); }
+            @Override public void onStartTrackingTouch(SeekBar b) { }
+            @Override public void onStopTrackingTouch(SeekBar b) {
+                sp.edit().putInt(KEY_HUD_SIZE, 70 + seekHudSize.getProgress())
+                        .putInt(KEY_HUD_OPACITY, 30 + seekHudOpacity.getProgress()).apply();
+                applyHudLayout();
+            }
+        };
+        seekHudSize.setOnSeekBarChangeListener(hudListener);
+        seekHudOpacity.setOnSeekBarChangeListener(hudListener);
+        chkHaptics.setOnCheckedChangeListener((b, on) -> {
+            sp.edit().putBoolean(KEY_HAPTICS, on).apply();
+            applyHudLayout();
+        });
+        chkScreenshotButton.setOnCheckedChangeListener((b, on) -> sp.edit().putBoolean(KEY_SHOT_FAB, on).apply());
+        applyHudLayout();
+
+        btnScreenshotFab = findViewById(R.id.btnScreenshotFab);
+        btnScreenshotFab.setOnClickListener(v -> takeScreenshot());
+
+        /* ---- performance overlay + thermal ---- */
+        chkPerfDetails = findViewById(R.id.chkPerfDetails);
+        chkAutoThermal = findViewById(R.id.chkAutoThermal);
+        chkPerfDetails.setChecked(sp.getBoolean(KEY_PERF_DETAIL, true));
+        chkAutoThermal.setChecked(sp.getBoolean(KEY_AUTO_THERM, true));
+        chkPerfDetails.setOnCheckedChangeListener((b, on) -> sp.edit().putBoolean(KEY_PERF_DETAIL, on).apply());
+        chkAutoThermal.setOnCheckedChangeListener((b, on) -> sp.edit().putBoolean(KEY_AUTO_THERM, on).apply());
+
+        /* ---- language ---- */
+        final String[] langCodes = { "system", "en", "ar" };
+        Spinner spnLanguage = findViewById(R.id.spnLanguage);
+        spnLanguage.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item,
+                new String[] { "System / النظام", "English", "العربية" }));
+        String cur = sp.getString(KEY_LANG, "system");
+        int curIdx = 0;
+        for (int i = 0; i < langCodes.length; i++) if (langCodes[i].equals(cur)) curIdx = i;
+        spnLanguage.setSelection(curIdx, false);
+        final int startIdx = curIdx;
+        spnLanguage.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            @Override
+            public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
+                if (position == startIdx || launchBusy || gameplayActive) return;
+                sp.edit().putString(KEY_LANG, langCodes[position]).commit();
+                restartApp();
+            }
+            @Override public void onNothingSelected(AdapterView<?> parent) { }
+        });
+
+        /* ---- updates ---- */
+        txtUpdateStatus = findViewById(R.id.txtUpdateStatus);
+        Button btnCheckUpdate = findViewById(R.id.btnCheckUpdate);
+        btnCheckUpdate.setOnClickListener(v -> checkForUpdate(true));
+        txtUpdateStatus.setText(UpdateChecker.installedName(this));
+        if (System.currentTimeMillis() - sp.getLong(KEY_UPD_LAST, 0L) > 12L * 3600L * 1000L) {
+            checkForUpdate(false);
+        }
+
+        /* ---- save backup ---- */
+        txtSavesStatus = findViewById(R.id.txtSavesStatus);
+        Button btnBackup = findViewById(R.id.btnBackupSaves);
+        Button btnRestore = findViewById(R.id.btnRestoreSaves);
+        btnBackup.setOnClickListener(v -> {
+            if (!SaveBackup.userDataDir(this).isDirectory()) {
+                txtSavesStatus.setText(R.string.err_backup_empty);
+                return;
+            }
+            Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+            i.addCategory(Intent.CATEGORY_OPENABLE);
+            i.setType("application/zip");
+            i.putExtra(Intent.EXTRA_TITLE, "DmcHellgate-saves-"
+                    + new java.text.SimpleDateFormat("yyyyMMdd-HHmm", Locale.US).format(new java.util.Date()) + ".zip");
+            startActivityForResult(i, REQ_BACKUP_SAVES);
+        });
+        btnRestore.setOnClickListener(v -> {
+            Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+            i.addCategory(Intent.CATEGORY_OPENABLE);
+            i.setType("*/*");
+            i.putExtra(Intent.EXTRA_MIME_TYPES, new String[] { "application/zip", "application/x-zip-compressed",
+                    "application/octet-stream" });
+            startActivityForResult(i, REQ_RESTORE_SAVES);
+        });
+
+        applyThermalStepDown();
+    }
+
+    private void updateHudLabels() {
+        txtHudSizeValue.setText(getString(R.string.pct_fmt, 70 + seekHudSize.getProgress()));
+        txtHudOpacityValue.setText(getString(R.string.pct_fmt, 30 + seekHudOpacity.getProgress()));
+    }
+
+    private void applyHudLayout() {
+        if (touchGamepadOverlay == null || seekHudSize == null) return;
+        touchGamepadOverlay.setHudLayout((70 + seekHudSize.getProgress()) / 100f,
+                (30 + seekHudOpacity.getProgress()) / 100f, chkHaptics.isChecked());
+    }
+
+    private int currentThermalStatus() {
+        PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
+        return (pm != null) ? pm.getCurrentThermalStatus() : PowerManager.THERMAL_STATUS_NONE;
+    }
+
+    /** " · 41°C · 78%" from the sticky battery broadcast (no receiver kept). */
+    private String batteryText() {
+        Intent b = registerReceiver(null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+        if (b == null) return "";
+        int t10 = b.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, Integer.MIN_VALUE);
+        int lvl = b.getIntExtra(BatteryManager.EXTRA_LEVEL, -1);
+        int scale = b.getIntExtra(BatteryManager.EXTRA_SCALE, 100);
+        StringBuilder sb = new StringBuilder();
+        if (t10 != Integer.MIN_VALUE) sb.append(String.format(Locale.US, " · %.0f°C", t10 / 10.0));
+        if (lvl >= 0 && scale > 0) sb.append(String.format(Locale.US, " · %d%%", Math.round(lvl * 100f / scale)));
+        return sb.toString();
+    }
+
+    /** After an overheated session, start one preset lower (if Auto thermal protection is on). */
+    private void applyThermalStepDown() {
+        SharedPreferences sp = hgPrefs();
+        if (!sp.getBoolean(KEY_OVERHEATED, false)) return;
+        sp.edit().putBoolean(KEY_OVERHEATED, false).apply();
+        if (!chkAutoThermal.isChecked()) return;
+        int preset = sp.getInt(KEY_PRESET, ConfigGenerator.PRESET_PERFORMANCE_720P);
+        int lower;
+        String name;
+        if (preset == ConfigGenerator.PRESET_HIGH_1080P) {
+            lower = ConfigGenerator.PRESET_BALANCED_900P; name = "Balanced 900p";
+        } else if (preset == ConfigGenerator.PRESET_BALANCED_900P) {
+            lower = ConfigGenerator.PRESET_PERFORMANCE_720P; name = "Performance 720p";
+        } else if (preset == ConfigGenerator.PRESET_PERFORMANCE_720P) {
+            lower = ConfigGenerator.PRESET_ULTRA_PERFORMANCE_540P; name = "Ultra Performance 540p";
+        } else {
+            return;
+        }
+        sp.edit().putInt(KEY_PRESET, lower).apply();
+        String msg = getString(R.string.thermal_lowered_fmt, name);
+        txtEngineStatus.setText(msg);
+        Toast.makeText(this, msg, Toast.LENGTH_LONG).show();
+    }
+
+    private void checkForUpdate(final boolean manual) {
+        if (manual) txtUpdateStatus.setText("…");
+        /* own thread: a slow network must not delay game-folder validation on ioExecutor */
+        new Thread(() -> {
+            final UpdateChecker.Result r = UpdateChecker.check(this);
+            hgPrefs().edit().putLong(KEY_UPD_LAST, System.currentTimeMillis()).apply();
+            runOnUiThread(() -> {
+                if (isFinishing()) return;
+                String mine = UpdateChecker.installedName(this);
+                if (!r.ok) {
+                    if (manual) txtUpdateStatus.setText(R.string.update_failed);
+                    return;
+                }
+                if (!r.newer) {
+                    if (manual) txtUpdateStatus.setText(getString(R.string.update_none) + " (" + mine + ")");
+                    return;
+                }
+                String msg = getString(R.string.update_available_fmt, r.latestName, mine);
+                txtUpdateStatus.setText(msg);
+                if (gameplayActive || launchBusy) return;
+                new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                        .setTitle(R.string.section_updates)
+                        .setMessage(msg)
+                        .setPositiveButton(R.string.btn_download, (d, w) -> {
+                            try {
+                                startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(r.apkUrl)));
+                            } catch (Exception ignored) { }
+                        })
+                        .setNegativeButton(R.string.btn_cancel, null)
+                        .show();
+            });
+        }, "HellgateUpdate").start();
+    }
+
+    private void onSaveDocumentPicked(final int requestCode, final Uri uri) {
+        if (requestCode == REQ_RESTORE_SAVES) {
+            new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                    .setTitle(R.string.btn_restore)
+                    .setMessage(R.string.restore_confirm)
+                    .setPositiveButton(R.string.btn_replace, (d, w) -> runSaveJob(requestCode, uri))
+                    .setNegativeButton(R.string.btn_cancel, null)
+                    .show();
+        } else {
+            runSaveJob(requestCode, uri);
+        }
+    }
+
+    private void runSaveJob(final int requestCode, final Uri uri) {
+        if (gameplayActive || launchBusy) return;
+        txtSavesStatus.setText("…");
+        ioExecutor.execute(() -> {
+            String msg;
+            try {
+                if (requestCode == REQ_BACKUP_SAVES) {
+                    int n = SaveBackup.backup(this, uri);
+                    msg = (n == 0) ? getString(R.string.err_backup_empty) : getString(R.string.backup_done_fmt, n);
+                } else {
+                    msg = getString(R.string.restore_done_fmt, SaveBackup.restore(this, uri));
+                }
+            } catch (Exception e) {
+                msg = getString(R.string.err_backup_fmt, String.valueOf(e.getMessage()));
+            }
+            final String fmsg = msg;
+            runOnUiThread(() -> txtSavesStatus.setText(fmsg));
+        });
+    }
+
+    /** Copies the game surface (PixelCopy) to Pictures/Dmc.Hellgate. */
+    private void takeScreenshot() {
+        if (!gameplayActive || vulkanSurfaceView == null || !surfaceReady) return;
+        if (sfx != null) sfx.click();
+        int w = Math.max(1, surfaceWidth), h = Math.max(1, surfaceHeight);
+        final Bitmap bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+        try {
+            PixelCopy.request(vulkanSurfaceView, bmp, result -> {
+                if (result != PixelCopy.SUCCESS) {
+                    Toast.makeText(this, R.string.screenshot_failed, Toast.LENGTH_SHORT).show();
+                    bmp.recycle();
+                    return;
+                }
+                ioExecutor.execute(() -> {
+                    boolean ok = saveScreenshot(bmp);
+                    bmp.recycle();
+                    runOnUiThread(() -> Toast.makeText(this,
+                            ok ? R.string.screenshot_saved : R.string.screenshot_failed, Toast.LENGTH_SHORT).show());
+                });
+            }, fpsHandler);
+        } catch (Exception e) {
+            Toast.makeText(this, R.string.screenshot_failed, Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private boolean saveScreenshot(Bitmap bmp) {
+        android.content.ContentValues cv = new android.content.ContentValues();
+        String name = "DmcHellgate_" + new java.text.SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US)
+                .format(new java.util.Date()) + ".png";
+        cv.put(android.provider.MediaStore.Images.Media.DISPLAY_NAME, name);
+        cv.put(android.provider.MediaStore.Images.Media.MIME_TYPE, "image/png");
+        cv.put(android.provider.MediaStore.Images.Media.RELATIVE_PATH, "Pictures/Dmc.Hellgate");
+        cv.put(android.provider.MediaStore.Images.Media.IS_PENDING, 1);
+        android.content.ContentResolver cr = getContentResolver();
+        Uri uri = cr.insert(android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI, cv);
+        if (uri == null) return false;
+        try (java.io.OutputStream os = cr.openOutputStream(uri)) {
+            if (os == null || !bmp.compress(Bitmap.CompressFormat.PNG, 100, os)) return false;
+        } catch (Exception e) {
+            cr.delete(uri, null, null);
+            return false;
+        }
+        cv.clear();
+        cv.put(android.provider.MediaStore.Images.Media.IS_PENDING, 0);
+        cr.update(uri, cv, null, null);
+        return true;
+    }
+
+    /** Restarts the whole process (used after a language change) so native state starts clean. */
+    private void restartApp() {
+        Intent i = new Intent(this, LauncherActivity.class);
+        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
+        PendingIntent pi = PendingIntent.getActivity(this, 7, i,
+                PendingIntent.FLAG_CANCEL_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        AlarmManager am = (AlarmManager) getSystemService(ALARM_SERVICE);
+        if (am != null) am.set(AlarmManager.RTC, System.currentTimeMillis() + 400L, pi);
+        finishAffinity();
+        android.os.Process.killProcess(android.os.Process.myPid());
     }
 
     /** Shows one content page next to the menu, or hides the panel for page -1. */
@@ -1387,6 +1738,7 @@ public class LauncherActivity extends Activity
         trainerPanel.refresh();
         trainerHost.setVisibility(View.VISIBLE);
         btnTrainerFab.setVisibility(View.GONE);
+        if (btnScreenshotFab != null) btnScreenshotFab.setVisibility(View.GONE);
     }
 
     private void closeTrainer() {
@@ -1395,6 +1747,9 @@ public class LauncherActivity extends Activity
         applyImmersiveFullscreen();   /* the number keyboard may have shown the system bars */
         if (gameplayActive && chkTrainerButton.isChecked() && NativeEngineBridge.TRAINER_AVAILABLE) {
             btnTrainerFab.setVisibility(View.VISIBLE);
+        }
+        if (gameplayActive && btnScreenshotFab != null && chkScreenshotButton.isChecked()) {
+            btnScreenshotFab.setVisibility(View.VISIBLE);
         }
     }
 

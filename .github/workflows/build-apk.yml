@@ -75,6 +75,11 @@ jobs:
           mkdir -p out
           cp "$APK" out/Dmc.Hellgate.apk
           sha256sum out/Dmc.Hellgate.apk | tee out/Dmc.Hellgate.apk.sha256
+          VCODE=$(grep -oP "versionCode \K[0-9]+" android/app/build.gradle)
+          VNAME=$(grep -oP "versionName '\K[^']+" android/app/build.gradle)
+          printf '{"versionCode": %s, "versionName": "%s", "apk": "https://github.com/%s/releases/download/latest/Dmc.Hellgate.apk"}\n' \
+            "$VCODE" "$VNAME" "$GITHUB_REPOSITORY" > out/version.json
+          cat out/version.json
 
       - uses: actions/upload-artifact@v4
         with:
@@ -88,6 +93,6 @@ jobs:
         run: |
           VER=$(grep -oP "versionName '\K[^']+" android/app/build.gradle)
           gh release delete latest --cleanup-tag -y || true
-          gh release create latest out/Dmc.Hellgate.apk out/Dmc.Hellgate.apk.sha256 \
+          gh release create latest out/Dmc.Hellgate.apk out/Dmc.Hellgate.apk.sha256 out/version.json \
             --title "Dmc.Hellgate ${VER} (build ${{ github.run_number }})" \
             --notes "Download Dmc.Hellgate.apk on the tablet and install it. Built from ${GITHUB_SHA::7}. Engine libraries from DMC-Android v0.7.11 (verified SHA-256). You still need your own game files."

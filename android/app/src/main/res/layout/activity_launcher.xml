@@ -50,13 +50,6 @@
             android:src="@drawable/ic_launcher"
             android:visibility="gone" />
 
-        <!-- Original author credit watermark (kept per the project rules) -->
-        <org.dmcrecomp.port.WatermarkView
-            android:layout_width="match_parent"
-            android:layout_height="match_parent"
-            android:alpha="0.35"
-            android:importantForAccessibility="no" />
-
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="match_parent"
@@ -233,6 +226,7 @@
 
                 <TextView
                     android:id="@+id/txtMadeBy"
+                    android:visibility="gone"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="6dp"
@@ -246,6 +240,7 @@
 
                 <TextView
                     android:id="@+id/txtCopyright"
+                    android:visibility="gone"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:text="@string/copyright_fmt"
@@ -490,6 +485,33 @@
                                     android:layout_marginTop="10dp"
                                     android:textColor="@color/text_secondary"
                                     android:textSize="11sp" />
+
+                                <CheckBox
+                                    android:id="@+id/chkPerfDetails"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:checked="true"
+                                    android:minHeight="44dp"
+                                    android:text="@string/chk_perf_details"
+                                    android:textColor="@color/text_primary"
+                                    android:textSize="13sp" />
+
+                                <CheckBox
+                                    android:id="@+id/chkAutoThermal"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:checked="true"
+                                    android:minHeight="44dp"
+                                    android:text="@string/chk_auto_thermal"
+                                    android:textColor="@color/text_primary"
+                                    android:textSize="13sp" />
+
+                                <TextView
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:text="@string/auto_thermal_hint"
+                                    android:textColor="@color/text_secondary"
+                                    android:textSize="11sp" />
                             </LinearLayout>
 
                             <LinearLayout style="@style/LauncherSection">
@@ -654,6 +676,102 @@
                                     android:textColor="@color/text_secondary"
                                     android:textSize="12sp" />
                             </LinearLayout>
+
+                            <LinearLayout style="@style/LauncherSection">
+
+                                <TextView
+                                    style="@style/LauncherSectionTitle"
+                                    android:text="@string/section_hud" />
+
+                                <LinearLayout
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginTop="6dp"
+                                    android:gravity="center_vertical"
+                                    android:orientation="horizontal">
+
+                                    <TextView
+                                        android:layout_width="0dp"
+                                        android:layout_height="wrap_content"
+                                        android:layout_weight="1"
+                                        android:text="@string/hud_size_label"
+                                        android:textColor="@color/text_primary"
+                                        android:textSize="13sp" />
+
+                                    <TextView
+                                        android:id="@+id/txtHudSizeValue"
+                                        android:layout_width="wrap_content"
+                                        android:layout_height="wrap_content"
+                                        android:textColor="@color/accent_crimson"
+                                        android:textSize="13sp"
+                                        android:textStyle="bold" />
+                                </LinearLayout>
+
+                                <SeekBar
+                                    android:id="@+id/seekHudSize"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:max="60"
+                                    android:minHeight="40dp"
+                                    android:progress="30"
+                                    android:progressTint="@color/accent_crimson"
+                                    android:thumbTint="@color/accent_crimson" />
+
+                                <LinearLayout
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginTop="6dp"
+                                    android:gravity="center_vertical"
+                                    android:orientation="horizontal">
+
+                                    <TextView
+                                        android:layout_width="0dp"
+                                        android:layout_height="wrap_content"
+                                        android:layout_weight="1"
+                                        android:text="@string/hud_opacity_label"
+                                        android:textColor="@color/text_primary"
+                                        android:textSize="13sp" />
+
+                                    <TextView
+                                        android:id="@+id/txtHudOpacityValue"
+                                        android:layout_width="wrap_content"
+                                        android:layout_height="wrap_content"
+                                        android:textColor="@color/accent_crimson"
+                                        android:textSize="13sp"
+                                        android:textStyle="bold" />
+                                </LinearLayout>
+
+                                <SeekBar
+                                    android:id="@+id/seekHudOpacity"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:max="70"
+                                    android:minHeight="40dp"
+                                    android:progress="70"
+                                    android:progressTint="@color/accent_crimson"
+                                    android:thumbTint="@color/accent_crimson" />
+
+                                <CheckBox
+                                    android:id="@+id/chkHaptics"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:checked="true"
+                                    android:minHeight="44dp"
+                                    android:text="@string/chk_haptics"
+                                    android:textColor="@color/text_primary"
+                                    android:textSize="13sp" />
+
+                                <CheckBox
+                                    android:id="@+id/chkScreenshotButton"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:checked="true"
+                                    android:minHeight="44dp"
+                                    android:text="@string/chk_screenshot_button"
+                                    android:textColor="@color/text_primary"
+                                    android:textSize="13sp" />
+
+                            </LinearLayout>
                         </LinearLayout>
 
                         <!-- ===== PAGE: TRAINER ===== -->
@@ -716,11 +834,117 @@
                                     android:typeface="monospace" />
                             </LinearLayout>
 
+                            <LinearLayout style="@style/LauncherSection">
+
+                                <TextView
+                                    style="@style/LauncherSectionTitle"
+                                    android:text="@string/section_language" />
+
+                                <Spinner
+                                    android:id="@+id/spnLanguage"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="46dp"
+                                    android:background="@drawable/bg_neon_button"
+                                    android:popupBackground="@color/bg_panel" />
+
+                                <TextView
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:text="@string/language_restart"
+                                    android:textColor="@color/text_secondary"
+                                    android:textSize="11sp" />
+
+                            </LinearLayout>
+
+                            <LinearLayout style="@style/LauncherSection">
+
+                                <TextView
+                                    style="@style/LauncherSectionTitle"
+                                    android:text="@string/section_updates" />
+
+                                <Button
+                                    android:id="@+id/btnCheckUpdate"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="46dp"
+                                    android:layout_marginTop="8dp"
+                                    android:background="@drawable/bg_neon_button"
+                                    android:text="@string/btn_check_update"
+                                    android:textAllCaps="false"
+                                    android:textColor="@color/text_primary"
+                                    android:textSize="14sp"
+                                    android:textStyle="bold" />
+
+                                <TextView
+                                    android:id="@+id/txtUpdateStatus"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginTop="6dp"
+                                    android:textColor="@color/text_secondary"
+                                    android:textSize="11sp" />
+
+                            </LinearLayout>
+
+                            <LinearLayout style="@style/LauncherSection">
+
+                                <TextView
+                                    style="@style/LauncherSectionTitle"
+                                    android:text="@string/section_saves" />
+
+                                <TextView
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:text="@string/saves_hint"
+                                    android:textColor="@color/text_secondary"
+                                    android:textSize="11sp" />
+
+                                <Button
+                                    android:id="@+id/btnBackupSaves"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="46dp"
+                                    android:layout_marginTop="8dp"
+                                    android:background="@drawable/bg_neon_button"
+                                    android:text="@string/btn_backup"
+                                    android:textAllCaps="false"
+                                    android:textColor="@color/text_primary"
+                                    android:textSize="14sp"
+                                    android:textStyle="bold" />
+
+                                <Button
+                                    android:id="@+id/btnRestoreSaves"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="46dp"
+                                    android:layout_marginTop="8dp"
+                                    android:background="@drawable/bg_neon_button"
+                                    android:text="@string/btn_restore"
+                                    android:textAllCaps="false"
+                                    android:textColor="@color/text_primary"
+                                    android:textSize="14sp"
+                                    android:textStyle="bold" />
+
+                                <TextView
+                                    android:id="@+id/txtSavesStatus"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginTop="6dp"
+                                    android:textColor="@color/text_secondary"
+                                    android:textSize="11sp" />
+
+                            </LinearLayout>
+
                             <TextView
                                 android:layout_width="match_parent"
                                 android:layout_height="wrap_content"
                                 android:alpha="0.8"
                                 android:text="@string/launcher_subtitle"
+                                android:textColor="@color/text_secondary"
+                                android:textSize="10sp" />
+
+                            <TextView
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="8dp"
+                                android:alpha="0.8"
+                                android:text="@string/credit_upstream"
                                 android:textColor="@color/text_secondary"
                                 android:textSize="10sp" />
 
@@ -786,6 +1010,20 @@
         android:text="⚡"
         android:textColor="#FFFFFFFF"
         android:textSize="18sp"
+        android:visibility="gone" />
+
+    <!-- Layer 5b: In-game screenshot button (under the trainer button) -->
+    <TextView
+        android:id="@+id/btnScreenshotFab"
+        android:layout_width="40dp"
+        android:layout_height="40dp"
+        android:layout_gravity="start|center_vertical"
+        android:layout_marginStart="10dp"
+        android:layout_marginBottom="0dp"
+        android:background="@drawable/bg_trainer_fab"
+        android:gravity="center"
+        android:text="📷"
+        android:textSize="16sp"
         android:visibility="gone" />
 
     <!-- Layer 6: Trainer panel host (TrainerPanel is added here from code) -->
