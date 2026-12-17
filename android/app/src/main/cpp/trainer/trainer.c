@@ -141,9 +141,13 @@ static uint8_t *find_arena(void) {
         memcpy(&size_of_image, pe + 24 + 56, 4);
         if (machine != 0x14C || magic != 0x10B) continue;
         if (image_base != 0x00400000u || size_of_image < 0x01000000u) continue;
+        /* The arena's PROT_NONE head can be merged by the kernel with a neighbouring
+         * reservation, so no maps line has to start at the base. Confirm instead that the
+         * exe's .data (GNames/GObjObjects live there) is readable at base + 0x02B0DC18. */
         unsigned long long base = starts[i] - 0x400000ull;
-        for (int j = 0; j < n; j++) {
-            if (starts[j] == base) { found = (uint8_t *)(uintptr_t)base; break; }
+        uint32_t probe;
+        if (host_read((uintptr_t)(base + 0x02B0DC18ull), &probe, 4) == 0) {
+            found = (uint8_t *)(uintptr_t)base;
         }
     }
     return found;
@@ -543,4 +547,14 @@ int tr_write(uint32_t va, const void *src, uint32_t len) {
     int r = guest_write(va, src, len);
     pthread_mutex_unlock(&g_tmu);
     return r;
+}
+
+/* One-line diagnostics for reports: arena base and readable guest regions. */
+const char *trainer_arena_info(void) {
+    static char b[96];
+    pthread_mutex_lock(&g_tmu);
+    refresh_regions();
+    snprintf(b, sizeof(b), "arena=%p regions=%d memfd=%d", (void *)g_guest_mem, g_nregions, g_memfd);
+    pthread_mutex_unlock(&g_tmu);
+    return b;
 }

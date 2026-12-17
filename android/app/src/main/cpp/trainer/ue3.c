@@ -30,6 +30,7 @@
 
 int tr_read(uint32_t va, void *dst, uint32_t len);
 int tr_write(uint32_t va, const void *src, uint32_t len);
+const char *trainer_arena_info(void);
 
 #define GNAMES_DATA 0x02B0DC18u
 #define GNAMES_NUM  0x02B0DC1Cu
@@ -149,7 +150,8 @@ static int take_snapshot(int with_headers) {
     g_names_data = r32(GNAMES_DATA);
     g_names_num = r32(GNAMES_NUM);
     if (!data || num == 0 || num > MAX_OBJECTS || !g_names_data || g_names_num == 0 || g_names_num > MAX_OBJECTS) {
-        snprintf(g_status, sizeof(g_status), "engine tables not ready (objects=%u names=%u)", num, g_names_num);
+        snprintf(g_status, sizeof(g_status), "engine tables not ready (objects=%u names=%u, %s)", num, g_names_num,
+                 trainer_arena_info());
         return -1;
     }
     uint32_t *raw = (uint32_t *)malloc((size_t)num * 4u);
