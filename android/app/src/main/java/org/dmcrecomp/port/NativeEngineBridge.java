@@ -8,8 +8,20 @@ import android.view.Surface;
  */
 public class NativeEngineBridge {
 
+    /** True when libhellgate_trainer.so loaded; the trainer UI stays hidden otherwise. */
+    public static final boolean TRAINER_AVAILABLE;
+
     static {
         System.loadLibrary("DmCRecomp");
+        boolean trainer;
+        try {
+            System.loadLibrary("hellgate_trainer");
+            trainer = true;
+        } catch (UnsatisfiedLinkError e) {
+            android.util.Log.w("HellgateTrainer", "trainer library missing: " + e);
+            trainer = false;
+        }
+        TRAINER_AVAILABLE = trainer;
     }
 
     public interface EngineCallbacks {

@@ -2,6 +2,11 @@ plugins {
     id 'com.android.application'
 }
 
+/* Dmc.Hellgate: `-PhellgatePrebuilt` builds only the trainer library and packages the
+ * engine libraries that CI copies from the upstream release APK into jniLibs/ (no game files
+ * or recompiled sources are needed). Without the flag the full engine is built from source. */
+def hellgatePrebuilt = project.hasProperty('hellgatePrebuilt')
+
 android {
     namespace 'org.dmcrecomp.port'
     compileSdk 34
@@ -25,12 +30,24 @@ android {
         }
     }
 
+    signingConfigs {
+        hellgate {
+            /* Fixed key so new builds install as updates over older ones. Keep the repo private. */
+            storeFile rootProject.file('hellgate.keystore')
+            storePassword 'hellgate'
+            keyAlias 'hellgate'
+            keyPassword 'hellgate'
+        }
+    }
+
     buildTypes {
         release {
             minifyEnabled false
+            signingConfig signingConfigs.hellgate
         }
         debug {
             jniDebuggable true
+            signingConfig signingConfigs.hellgate
         }
     }
 
@@ -38,6 +55,9 @@ android {
         jniLibs {
             useLegacyPackaging = true
             keepDebugSymbols += ['**/libvulkan_turnip.so']
+            if (hellgatePrebuilt) {
+                keepDebugSymbols += ['**/*.so']   /* ship upstream's prebuilt libraries bit-exact */
+            }
         }
     }
 
@@ -46,9 +66,14 @@ android {
         targetCompatibility JavaVersion.VERSION_17
     }
 
+    lint {
+        checkReleaseBuilds false
+        abortOnError false
+    }
+
     externalNativeBuild {
         cmake {
-            path 'src/main/cpp/CMakeLists.txt'
+            path hellgatePrebuilt ? 'src/main/cpp/trainer/CMakeLists.txt' : 'src/main/cpp/CMakeLists.txt'
             version '3.22.1'
         }
     }

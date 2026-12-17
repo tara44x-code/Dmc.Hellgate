@@ -16,6 +16,7 @@
 #include "trainer.h"
 
 #include <android/log.h>
+#include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <math.h>
@@ -30,7 +31,9 @@
 
 #define TLOG(...) __android_log_print(ANDROID_LOG_INFO, "HellgateTrainer", __VA_ARGS__)
 
-extern uint8_t *g_guest_mem;
+/* Base of the 3 GB guest arena. Found at runtime (see find_arena) so this library does not
+ * need to be linked into libDmCRecomp.so. */
+static uint8_t *g_guest_mem = NULL;
 
 #define GUEST_ARENA_END   0xC0000000ull
 #define MAX_REGIONS       4096
@@ -79,6 +82,77 @@ static int memfd(void) {
     return g_memfd;
 }
 
+static int host_read(uintptr_t addr, void *dst, size_t len) {
+    int fd = memfd();
+    if (fd < 0) return -1;
+    ssize_t r = pread(fd, dst, len, (off_t)addr);
+    return (r == (ssize_t)len) ? 0 : -1;
+}
+
+/*
+ * Locate the guest arena:
+ *   1. the g_guest_mem symbol, if the trainer happens to be linked into the engine;
+ *   2. otherwise scan /proc/self/maps for the game exe's PE header, which the loader copies to
+ *      guest VA 0x00400000 (pe_loader32.c), and require an i386 PE32 image with ImageBase
+ *      0x00400000 and a large SizeOfImage, plus a mapping that starts exactly 0x400000 below it
+ *      (the arena's untouched PROT_NONE head).
+ */
+static uint8_t *find_arena(void) {
+    uint8_t **sym = (uint8_t **)dlsym(RTLD_DEFAULT, "g_guest_mem");
+    if (sym && *sym) return *sym;
+
+    FILE *f = fopen("/proc/self/maps", "re");
+    if (!f) return NULL;
+    enum { MAXS = 16384 };
+    static unsigned long long starts[MAXS];
+    static char readable[MAXS];
+    int n = 0;
+    char line[512];
+    while (fgets(line, sizeof(line), f) && n < MAXS) {
+        unsigned long long s0 = 0, e0 = 0;
+        char perms[8] = {0};
+        if (sscanf(line, "%llx-%llx %7s", &s0, &e0, perms) != 3) continue;
+        starts[n] = s0;
+        readable[n] = (perms[0] == 'r');
+        n++;
+    }
+    fclose(f);
+
+    uint8_t *found = NULL;
+    for (int i = 0; i < n && !found; i++) {
+        if (!readable[i] || starts[i] < 0x400000ull) continue;
+        uint8_t h[0x400];
+        if (host_read((uintptr_t)starts[i], h, sizeof(h)) != 0) continue;
+        if (h[0] != 'M' || h[1] != 'Z') continue;
+        uint32_t lfanew;
+        memcpy(&lfanew, h + 0x3C, 4);
+        if (lfanew < 0x40 || lfanew > sizeof(h) - 0x80) continue;
+        const uint8_t *pe = h + lfanew;
+        if (pe[0] != 'P' || pe[1] != 'E' || pe[2] != 0 || pe[3] != 0) continue;
+        uint16_t machine, magic;
+        uint32_t image_base, size_of_image;
+        memcpy(&machine, pe + 4, 2);
+        memcpy(&magic, pe + 24, 2);
+        memcpy(&image_base, pe + 24 + 28, 4);
+        memcpy(&size_of_image, pe + 24 + 56, 4);
+        if (machine != 0x14C || magic != 0x10B) continue;
+        if (image_base != 0x00400000u || size_of_image < 0x01000000u) continue;
+        unsigned long long base = starts[i] - 0x400000ull;
+        for (int j = 0; j < n; j++) {
+            if (starts[j] == base) { found = (uint8_t *)(uintptr_t)base; break; }
+        }
+    }
+    return found;
+}
+
+static int ensure_arena(void) {
+    if (!g_guest_mem) {
+        g_guest_mem = find_arena();
+        if (g_guest_mem) TLOG("guest arena found at %p", (void *)g_guest_mem);
+    }
+    return g_guest_mem ? 0 : -1;
+}
+
 static int in_regions(uint32_t va, uint32_t len) {
     for (int i = 0; i < g_nregions; i++) {
         if (va >= g_regions[i].start && (uint64_t)va + len <= g_regions[i].end) return 1;
@@ -112,7 +186,7 @@ static int guest_write(uint32_t va, const void *src, uint32_t len) {
 /* Rebuild the list of readable+writable guest regions from /proc/self/maps. */
 static int refresh_regions(void) {
     g_nregions = 0;
-    if (!g_guest_mem) return -1;
+    if (ensure_arena() != 0) return -1;
     FILE *f = fopen("/proc/self/maps", "re");
     if (!f) return -1;
     uintptr_t base = (uintptr_t)g_guest_mem;

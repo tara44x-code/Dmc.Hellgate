@@ -1108,7 +1108,8 @@ public class LauncherActivity extends Activity
                 touchGamepadOverlay.setVisibility(
                         gamepadMapper.isPhysicalConnected() ? View.GONE : View.VISIBLE);
                 if (btnTrainerFab != null) {
-                    btnTrainerFab.setVisibility(chkTrainerButton.isChecked() ? View.VISIBLE : View.GONE);
+                    btnTrainerFab.setVisibility(NativeEngineBridge.TRAINER_AVAILABLE
+                            && chkTrainerButton.isChecked() ? View.VISIBLE : View.GONE);
                 }
                 startFpsOverlay();
                 txtEngineStatus.setText(message);
@@ -1214,7 +1215,7 @@ public class LauncherActivity extends Activity
         chkTrainerButton.setOnCheckedChangeListener((b, on) -> {
             if (!suppressGraphicsUiEvents) savePreferences();
             if (gameplayActive && btnTrainerFab != null) {
-                btnTrainerFab.setVisibility(on ? View.VISIBLE : View.GONE);
+                btnTrainerFab.setVisibility(on && NativeEngineBridge.TRAINER_AVAILABLE ? View.VISIBLE : View.GONE);
             }
         });
 
@@ -1293,7 +1294,7 @@ public class LauncherActivity extends Activity
     }
 
     private void openTrainer() {
-        if (!gameplayActive || trainerHost == null) return;
+        if (!gameplayActive || trainerHost == null || !NativeEngineBridge.TRAINER_AVAILABLE) return;
         sfx.click();
         if (trainerPanel == null) {
             trainerPanel = new TrainerPanel(this);
@@ -1311,7 +1312,7 @@ public class LauncherActivity extends Activity
         if (trainerHost == null || trainerHost.getVisibility() != View.VISIBLE) return;
         trainerHost.setVisibility(View.GONE);
         applyImmersiveFullscreen();   /* the number keyboard may have shown the system bars */
-        if (gameplayActive && chkTrainerButton.isChecked()) {
+        if (gameplayActive && chkTrainerButton.isChecked() && NativeEngineBridge.TRAINER_AVAILABLE) {
             btnTrainerFab.setVisibility(View.VISIBLE);
         }
     }

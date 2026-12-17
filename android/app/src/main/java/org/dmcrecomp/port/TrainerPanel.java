@@ -115,6 +115,7 @@ public class TrainerPanel extends FrameLayout {
 
     /** Called when the game session ends: links point at memory that no longer exists. */
     public static void forgetSession() {
+        if (!NativeEngineBridge.TRAINER_AVAILABLE) return;
         NativeEngineBridge.nativeTrainerUnlockAll();
         for (Cheat c : CHEATS) {
             c.on = false;

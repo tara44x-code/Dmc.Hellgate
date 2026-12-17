@@ -1,0 +1,93 @@
+# Builds the Dmc.Hellgate APK on GitHub, without game files:
+#   - the engine libraries (libDmCRecomp.so and its hooks) come from the upstream DMC-Android
+#     v0.7.11 release APK, checked against its published SHA-256;
+#   - this repo adds the launcher, theme, sounds and the trainer library on top.
+# The APK is attached to the "latest" release, so the download link never changes:
+#   https://github.com/<owner>/<repo>/releases/download/latest/Dmc.Hellgate.apk
+name: Build APK
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ['**.md']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-apk
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      UPSTREAM_APK_URL: https://github.com/sindufha/DMC-Android/releases/download/v0.7.11/DmC-Recomp-v0.7.11-arm64-v8a.apk
+      UPSTREAM_APK_SHA256: 85dbfbaaf762cb4e22cfb251332956154d0c78b0c64daad1abb74f7059aad2dc
+      NDK_VERSION: 27.1.12297006
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+
+      - name: Install Android SDK packages
+        run: |
+          SDKM="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKM" --licenses > /dev/null || true
+          "$SDKM" "platforms;android-34" "build-tools;34.0.0" "ndk;${NDK_VERSION}" "cmake;3.22.1" > /dev/null
+          echo "sdk.dir=$ANDROID_HOME" > android/local.properties
+
+      - name: Take the engine libraries from the upstream release
+        run: |
+          curl -fsSL --retry 3 -o upstream.apk "$UPSTREAM_APK_URL"
+          echo "${UPSTREAM_APK_SHA256}  upstream.apk" | sha256sum -c -
+          mkdir -p up
+          unzip -q upstream.apk 'lib/arm64-v8a/*' -d up
+          cp -f up/lib/arm64-v8a/*.so android/app/src/main/jniLibs/arm64-v8a/
+          ls -la android/app/src/main/jniLibs/arm64-v8a/
+
+      - name: Build
+        run: gradle -p android assembleRelease -PhellgatePrebuilt --no-daemon --stacktrace
+
+      - name: Check the APK
+        run: |
+          APK=$(ls android/app/build/outputs/apk/release/*.apk | head -n1)
+          echo "APK: $APK"
+          unzip -l "$APK" | grep -E 'lib/arm64-v8a/.*\.so$'
+          for lib in libDmCRecomp.so libhellgate_trainer.so libvulkan_turnip.so libdxvk_d3d9.so; do
+            unzip -l "$APK" | grep -q "lib/arm64-v8a/$lib" || { echo "missing $lib"; exit 1; }
+          done
+          # the prebuilt engine and the GPU driver must be packaged bit-exact
+          mkdir -p chk && unzip -q -o "$APK" 'lib/arm64-v8a/*' -d chk
+          for lib in libDmCRecomp.so libvulkan_turnip.so libdxvk_d3d9.so; do
+            cmp "chk/lib/arm64-v8a/$lib" "up/lib/arm64-v8a/$lib" && echo "$lib identical to upstream"
+          done
+          "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --print-certs "$APK" | head -n 3
+          mkdir -p out
+          cp "$APK" out/Dmc.Hellgate.apk
+          sha256sum out/Dmc.Hellgate.apk | tee out/Dmc.Hellgate.apk.sha256
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Dmc.Hellgate-apk
+          path: out/
+          retention-days: 14
+
+      - name: Publish to the "latest" release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VER=$(grep -oP "versionName '\K[^']+" android/app/build.gradle)
+          gh release delete latest --cleanup-tag -y || true
+          gh release create latest out/Dmc.Hellgate.apk out/Dmc.Hellgate.apk.sha256 \
+            --title "Dmc.Hellgate ${VER} (build ${{ github.run_number }})" \
+            --notes "Download Dmc.Hellgate.apk on the tablet and install it. Built from ${GITHUB_SHA::7}. Engine libraries from DMC-Android v0.7.11 (verified SHA-256). You still need your own game files."
