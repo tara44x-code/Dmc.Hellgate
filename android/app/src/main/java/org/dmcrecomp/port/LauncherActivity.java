@@ -203,6 +203,7 @@ public class LauncherActivity extends Activity
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        CrashReport.install(this);   /* before anything native loads */
         /* Dmc.Hellgate: the launcher is landscape like the game (tablet first). */
         setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
         requestWindowFeature(Window.FEATURE_NO_TITLE);
@@ -224,6 +225,7 @@ public class LauncherActivity extends Activity
         gamepadMapper.detectConnectedGamepads();
         updateGamepadStatusLabel();
         refreshStartButtonState();
+        getWindow().getDecorView().post(() -> CrashReport.showIfAny(this));
     }
 
     @Override
