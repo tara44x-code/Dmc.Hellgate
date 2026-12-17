@@ -28,6 +28,9 @@
 #include <string.h>
 #include <sys/mman.h>
 #include <unistd.h>
+#include <fcntl.h>
+#include <stdarg.h>
+#include <stdio.h>
 
 #define SLOG(...) __android_log_print(ANDROID_LOG_INFO, "HellgateStack", __VA_ARGS__)
 
@@ -43,6 +46,47 @@ static int hg_setstacksize(pthread_attr_t *attr, size_t size) {
         g_raised++;
     }
     return real_setstacksize(attr, size);
+}
+
+/* ------------------------------------------------------------------ engine log capture
+ * The engine reports fatal problems (e.g. "[HLE_UNBOUND] Sentinel 0x...") only through
+ * __android_log_print. Its import is redirected here so every line is also appended to a file
+ * that the next start's crash report can show (apps cannot rely on reading logcat). */
+static int g_log_fd = -1;
+static pthread_mutex_t g_log_mu = PTHREAD_MUTEX_INITIALIZER;
+#define LOG_FILE_MAX (4L * 1024L * 1024L)
+
+void hellgate_set_engine_log(const char *path) {
+    pthread_mutex_lock(&g_log_mu);
+    if (g_log_fd >= 0) close(g_log_fd);
+    g_log_fd = open(path, O_WRONLY | O_CREAT | O_TRUNC | O_APPEND | O_CLOEXEC, 0600);
+    pthread_mutex_unlock(&g_log_mu);
+}
+
+static int hg_log_print(int prio, const char *tag, const char *fmt, ...) {
+    char line[1200];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(line, sizeof(line), fmt ? fmt : "", ap);
+    va_end(ap);
+    if (g_log_fd >= 0) {
+        static const char P[] = "??VDIWEF";
+        char out[1300];
+        int n = snprintf(out, sizeof(out), "%c/%s: %s", P[(prio >= 0 && prio < 8) ? prio : 0],
+                         tag ? tag : "", line);
+        if (n > 0) {
+            if (n >= (int)sizeof(out)) n = (int)sizeof(out) - 1;
+            if (out[n - 1] != '\n' && n < (int)sizeof(out) - 1) out[n++] = '\n';
+            pthread_mutex_lock(&g_log_mu);
+            if (lseek(g_log_fd, 0, SEEK_END) > LOG_FILE_MAX) {
+                if (ftruncate(g_log_fd, 0) == 0) { /* keep only recent lines */ }
+            }
+            ssize_t w = write(g_log_fd, out, (size_t)n);
+            (void)w;
+            pthread_mutex_unlock(&g_log_mu);
+        }
+    }
+    return __android_log_write(prio, tag, line);
 }
 
 typedef struct {
@@ -142,3 +186,12 @@ int hellgate_install_stack_hook(const char *engine_lib_suffix) {
 }
 
 unsigned hellgate_stack_raised_count(void) { return g_raised; }
+
+static void *g_real_log_print = NULL;
+
+int hellgate_install_log_hook(const char *engine_lib_suffix) {
+    hook_req_t req = { engine_lib_suffix, "__android_log_print", (void *)hg_log_print, &g_real_log_print, 0 };
+    dl_iterate_phdr(phdr_cb, &req);
+    SLOG("log hook: %d slot(s) patched", req.patched);
+    return req.patched;
+}

@@ -174,6 +174,8 @@ public final class CrashReport {
                     }
                 }
             }
+            String eng = engineLogTail(ctx);
+            if (!eng.isEmpty()) sb.append("\n--- engine log ---\n").append(eng);
             String log = ownLogTail(120);
             if (!log.isEmpty()) sb.append("\n--- app log (last lines) ---\n").append(log);
             return sb.toString();
@@ -216,6 +218,35 @@ public final class CrashReport {
             }
         }
         return out.toString();
+    }
+
+    /** Important lines (errors, HLE/DISPATCH) plus the last lines of the captured engine log. */
+    private static String engineLogTail(Context ctx) {
+        File f = new File(ctx.getFilesDir(), "hellgate_engine.log");
+        if (!f.isFile()) return "";
+        java.util.ArrayDeque<String> tail = new java.util.ArrayDeque<>();
+        java.util.ArrayList<String> important = new java.util.ArrayList<>();
+        try (BufferedReader br = new BufferedReader(new FileReader(f))) {
+            String line;
+            while ((line = br.readLine()) != null) {
+                if (line.contains("HLE_UNBOUND") || line.contains("DISPATCH") || line.startsWith("E/")
+                        || line.startsWith("F/") || line.contains("Critical") || line.contains("Fatal")) {
+                    if (important.size() < 30) important.add(line);
+                }
+                tail.addLast(line);
+                if (tail.size() > 40) tail.removeFirst();
+            }
+        } catch (Exception e) {
+            return "";
+        }
+        StringBuilder sb = new StringBuilder();
+        if (!important.isEmpty()) {
+            sb.append("[errors]\n");
+            for (String l : important) sb.append(l).append('\n');
+            sb.append("[last lines]\n");
+        }
+        for (String l : tail) sb.append(l).append('\n');
+        return sb.toString();
     }
 
     /** Last lines of this app's own log (Android lets an app read its own lines). */

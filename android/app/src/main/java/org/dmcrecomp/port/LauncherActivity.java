@@ -1200,6 +1200,7 @@ public class LauncherActivity extends Activity
         launchProgress.setProgress(5);
         launchProgress.setVisibility(View.VISIBLE);
 
+        NativeEngineBridge.startEngineLog(new java.io.File(getFilesDir(), "hellgate_engine.log"));
         VulkanDriverManager.DriverEntry activeDriver = getSelectedDriver();
         String res = NativeEngineBridge.nativeStartEngine(
                 engineBridge,

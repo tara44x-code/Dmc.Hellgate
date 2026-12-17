@@ -9,6 +9,8 @@
 #define EXPORT __attribute__((visibility("default")))
 
 int hellgate_install_stack_hook(const char *engine_lib_suffix);
+int hellgate_install_log_hook(const char *engine_lib_suffix);
+void hellgate_set_engine_log(const char *path);
 unsigned hellgate_stack_raised_count(void);
 static int g_stack_patched = 0;
 
@@ -17,6 +19,7 @@ static int g_stack_patched = 0;
 EXPORT JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *reserved) {
     (void)vm; (void)reserved;
     g_stack_patched = hellgate_install_stack_hook("/libDmCRecomp.so");
+    hellgate_install_log_hook("/libDmCRecomp.so");
     return JNI_VERSION_1_6;
 }
 
@@ -91,4 +94,14 @@ EXPORT JNIEXPORT void JNICALL JNI_FN(nativeTrainerUnlockAll)(JNIEnv *env, jclass
 EXPORT JNIEXPORT jlong JNICALL JNI_FN(nativeStackHookInfo)(JNIEnv *env, jclass c) {
     (void)env; (void)c;
     return ((jlong)hellgate_stack_raised_count() << 16) | (jlong)(g_stack_patched & 0xFFFF);
+}
+
+/* Starts a fresh engine log file for this session (the previous one was read at startup). */
+EXPORT JNIEXPORT void JNICALL JNI_FN(nativeSetEngineLogFile)(JNIEnv *env, jclass c, jstring path) {
+    (void)c;
+    if (!path) return;
+    const char *p = (*env)->GetStringUTFChars(env, path, NULL);
+    if (!p) return;
+    hellgate_set_engine_log(p);
+    (*env)->ReleaseStringUTFChars(env, path, p);
 }

@@ -139,6 +139,13 @@ public class NativeEngineBridge {
     public static native void nativeTrainerUnlockAll();
     /** Low 16 bits: patched stack-size import slots; above: game threads given 1 GB stacks. */
     public static native long nativeStackHookInfo();
+    /** Engine log lines (captured from libDmCRecomp) go to this file for the next crash report. */
+    public static native void nativeSetEngineLogFile(String path);
+
+    public static void startEngineLog(java.io.File file) {
+        if (!TRAINER_AVAILABLE) return;
+        try { nativeSetEngineLogFile(file.getAbsolutePath()); } catch (Throwable ignored) { }
+    }
 
     public static String stackHookSummary() {
         if (!TRAINER_AVAILABLE) return "stack hook: library missing";

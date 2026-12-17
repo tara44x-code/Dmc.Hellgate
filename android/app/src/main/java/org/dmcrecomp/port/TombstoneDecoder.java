@@ -114,9 +114,7 @@ final class TombstoneDecoder {
                         if (r.num == 1 && r.type == 2) rn = str(b, r);
                         if (r.num == 2) rv = r.varint;
                     }
-                    if (rn.equals("pc") || rn.equals("lr") || rn.equals("sp") || rn.equals("x29")) {
-                        regs.append(String.format(Locale.US, "%s=0x%x ", rn, rv));
-                    }
+                    regs.append(String.format(Locale.US, "%s=%x ", rn, rv));
                 }
                 if (t.num == 4 && t.type == 2 && frames.size() < maxFrames) {
                     long rel = 0, sp = 0, foff = 0;
