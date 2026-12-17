@@ -253,6 +253,59 @@ public class LauncherActivity extends Activity
     private int surfaceHeight = 720;
     private boolean surfaceReady = false;
 
+    private boolean engineEverStarted = false;
+    private boolean exitDialogShown = false;
+
+    @Override
+    @SuppressWarnings("deprecation")
+    public void onBackPressed() {
+        if (gameplayActive || launchBusy) {
+            confirmExitGame();
+            return;
+        }
+        super.onBackPressed();
+    }
+
+    private void confirmExitGame() {
+        if (exitDialogShown) return;
+        exitDialogShown = true;
+        new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                .setTitle(R.string.exit_game_title)
+                .setMessage(R.string.exit_game_msg)
+                .setPositiveButton(R.string.exit_game_yes, (d, w) -> exitProcessCleanly())
+                .setNegativeButton(R.string.exit_game_no, null)
+                .setOnDismissListener(d -> {
+                    exitDialogShown = false;
+                    applyImmersiveFullscreen();
+                })
+                .show();
+    }
+
+    /** Ends the app without running the engine teardown (see onDestroy). */
+    private void exitProcessCleanly() {
+        try {
+            getSharedPreferences(PREFS_NAME, MODE_PRIVATE).edit()
+                    .putLong(CrashReport.KEY_INTENTIONAL_EXIT, System.currentTimeMillis()).commit();
+        } catch (Exception ignored) { }
+        try { finishAndRemoveTask(); } catch (Exception ignored) { }
+        android.os.Process.killProcess(android.os.Process.myPid());
+    }
+
+    /** Keeps the system back gesture away from the move stick and the action buttons. */
+    private void installGestureExclusion() {
+        if (touchGamepadOverlay == null) return;
+        touchGamepadOverlay.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
+            int w = r - l, h = b - t;
+            if (w <= 0 || h <= 0) return;
+            float dens = getResources().getDisplayMetrics().density;
+            int edge = Math.round(56 * dens), tall = Math.round(200 * dens);
+            java.util.List<android.graphics.Rect> rects = new java.util.ArrayList<>();
+            rects.add(new android.graphics.Rect(0, Math.max(0, h - tall), edge, h));
+            rects.add(new android.graphics.Rect(w - edge, Math.max(0, h - tall), w, h));
+            v.setSystemGestureExclusionRects(rects);
+        });
+    }
+
     /** Applies the language chosen on the System page (system default, English or Arabic). */
     @Override
     protected void attachBaseContext(Context base) {
@@ -331,6 +384,13 @@ public class LauncherActivity extends Activity
     protected void onDestroy() {
         stopFpsOverlay(true);
         if (sfx != null) sfx.release();
+        if (engineEverStarted) {
+            /* Dmc.Hellgate: tearing the engine down while its game threads still run made them
+             * hit unmapped memory / unregistered HLE slots (SIGSEGV, [HLE_UNBOUND] abort).
+             * Once the game has run, leave by ending the process instead. */
+            exitProcessCleanly();
+            return;
+        }
         NativeEngineBridge.nativeShutdown();
         ioExecutor.shutdownNow();
         super.onDestroy();
@@ -339,6 +399,12 @@ public class LauncherActivity extends Activity
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
         int kc = event.getKeyCode();
+        /* Back (button or edge-swipe gesture) during the game asks first instead of closing. */
+        if (kc == KeyEvent.KEYCODE_BACK && (gameplayActive || launchBusy)
+                && (trainerHost == null || trainerHost.getVisibility() != View.VISIBLE)) {
+            if (event.getAction() == KeyEvent.ACTION_UP) confirmExitGame();
+            return true;
+        }
         /* Controller: L3 + R3 together toggles the trainer; B closes it. */
         if (kc == KeyEvent.KEYCODE_BUTTON_THUMBL || kc == KeyEvent.KEYCODE_BUTTON_THUMBR) {
             boolean down = event.getAction() == KeyEvent.ACTION_DOWN;
@@ -1201,6 +1267,7 @@ public class LauncherActivity extends Activity
         launchProgress.setVisibility(View.VISIBLE);
 
         NativeEngineBridge.startEngineLog(new java.io.File(getFilesDir(), "hellgate_engine.log"));
+        engineEverStarted = true;
         VulkanDriverManager.DriverEntry activeDriver = getSelectedDriver();
         String res = NativeEngineBridge.nativeStartEngine(
                 engineBridge,
@@ -1400,6 +1467,7 @@ public class LauncherActivity extends Activity
         trainerHost = findViewById(R.id.trainerHost);
 
         initHellgateExtras();
+        installGestureExclusion();
 
         /* Click sound on every control of the launcher (listeners are not replaced). */
         sfx.attach(launcherContainer);

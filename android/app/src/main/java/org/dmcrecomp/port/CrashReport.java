@@ -38,6 +38,8 @@ public final class CrashReport {
     private static final String FILE = "hellgate_last_crash.txt";
     private static final String PREFS = "hellgate_crash";
     private static final String KEY_LAST_EXIT_TS = "last_exit_ts";
+    /** Set (in the launcher prefs) right before the app ends itself on purpose. */
+    public static final String KEY_INTENTIONAL_EXIT = "intentional_exit_ms";
 
     private CrashReport() { }
 
@@ -133,6 +135,9 @@ public final class CrashReport {
             if (e.getTimestamp() <= seen) return null;
             sp.edit().putLong(KEY_LAST_EXIT_TS, e.getTimestamp()).apply();
 
+            long intentional = ctx.getSharedPreferences("dmc_recomp_launcher", Context.MODE_PRIVATE)
+                    .getLong(KEY_INTENTIONAL_EXIT, 0L);
+            if (intentional > 0 && Math.abs(e.getTimestamp() - intentional) < 15000L) return null;
             int r = e.getReason();
             String name;
             switch (r) {

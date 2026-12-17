@@ -115,4 +115,8 @@
     <string name="screenshot_failed">Screenshot failed</string>
     <string name="hud_style_label">Button style</string>
     <string name="chk_hide_with_controller">Controller connected: hide everything on screen (open the trainer with L3 + R3)</string>
+    <string name="exit_game_title">Leave the game?</string>
+    <string name="exit_game_msg">Unsaved progress since the last checkpoint will be lost.</string>
+    <string name="exit_game_yes">Exit</string>
+    <string name="exit_game_no">Keep playing</string>
 </resources>
