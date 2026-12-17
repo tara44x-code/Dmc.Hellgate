@@ -5,6 +5,7 @@
 
 #define TRAINER_TYPE_INT32 0
 #define TRAINER_TYPE_FLOAT 1
+#define TRAINER_TYPE_AUTO  2   /* unknown scans: each result is an int or a float */
 
 #define TRAINER_CMP_EXACT     0
 #define TRAINER_CMP_INCREASED 1

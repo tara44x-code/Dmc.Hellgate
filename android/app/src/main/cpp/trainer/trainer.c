@@ -25,6 +25,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mman.h>
 #include <sys/resource.h>
 #include <time.h>
 #include <unistd.h>
@@ -37,12 +38,15 @@ static uint8_t *g_guest_mem = NULL;
 
 #define GUEST_ARENA_END   0xC0000000ull
 #define MAX_REGIONS       4096
-#define MAX_CANDIDATES    (8u * 1024u * 1024u)       /* 8M hits = 64 MB of state, plenty */
+#define MAX_CANDIDATES    (40u * 1024u * 1024u)      /* 40M hits = 320 MB of state at most */
 #define MAX_SNAPSHOT      (2048ull * 1024ull * 1024ull)/* unknown-value scan limit: 2 GB */
 #define CHUNK             (4u * 1024u * 1024u)
 
 typedef struct { uint32_t start, end; } region_t;          /* guest VAs, end exclusive */
-typedef struct { uint32_t va; uint32_t prev; } cand_t;      /* prev = raw 32-bit pattern */
+typedef struct { uint32_t va; uint32_t prev; } cand_t;      /* prev = raw 32-bit pattern;
+                                                               va bit 0 = float (AUTO scans) */
+#define CAND_VA(c)    ((c).va & ~3u)
+#define CAND_FLOAT(c) (((c).va & 1u) != 0)
 
 typedef struct {
     int      used;
@@ -250,6 +254,71 @@ static int match(int type, int cmp, uint32_t cur, uint32_t prev, uint32_t target
     return 0;
 }
 
+/* AUTO (unknown) scans keep only words that look like a game counter:
+ * an int in 1..1,000,000 or a finite float in 1..1,000,000. Returns 0 (skip), 1 (int), 2 (float). */
+static int plausible_kind(uint32_t bits) {
+    int32_t i = (int32_t)bits;
+    if (i >= 1 && i <= 1000000) return 1;
+    float f = bits_f(bits);
+    if (isfinite(f) && f >= 1.0f && f <= 1000000.0f) return 2;
+    return 0;
+}
+
+static int match_cand(const cand_t *c, int cmp, uint32_t cur, uint32_t target_bits) {
+    if (g_type != TRAINER_TYPE_AUTO) return match(g_type, cmp, cur, c->prev, target_bits);
+    if (CAND_FLOAT(*c)) {
+        if (cmp == TRAINER_CMP_EXACT) return float_eq(bits_f(cur), bits_f(target_bits));
+        return match(TRAINER_TYPE_FLOAT, cmp, cur, c->prev, target_bits);
+    }
+    if (cmp == TRAINER_CMP_EXACT) {
+        float t = bits_f(target_bits);   /* Java sends the typed value as a float in AUTO mode */
+        return (int32_t)cur == (int32_t)lrintf(t);
+    }
+    return match(TRAINER_TYPE_INT32, cmp, cur, c->prev, target_bits);
+}
+
+/*
+ * Visits every resident 4-byte word of the rw guest regions. Pages the game never touched
+ * (or that are swapped out) are skipped with mincore(), so a scan neither reads gigabytes of
+ * empty heap nor faults it in. Returns -1 if the callback asked to stop (list full).
+ */
+typedef int (*word_cb)(uint32_t va, uint32_t bits, void *ud);
+static int scan_resident(word_cb cb, void *ud) {
+    long ps = sysconf(_SC_PAGESIZE);
+    if (ps <= 0) ps = 4096;
+    uint8_t *buf = (uint8_t *)malloc(CHUNK);
+    unsigned char *vec = (unsigned char *)malloc(CHUNK / 4096 + 2);
+    if (!buf || !vec) { free(buf); free(vec); return -2; }
+    int stop = 0;
+    for (int r = 0; r < g_nregions && !stop; r++) {
+        for (uint64_t va = g_regions[r].start; va < g_regions[r].end && !stop; va += CHUNK) {
+            uint32_t len = (uint32_t)((g_regions[r].end - va) < CHUNK ? (g_regions[r].end - va) : CHUNK);
+            uint8_t *host = g_guest_mem + va;
+            size_t npages = (len + (size_t)ps - 1) / (size_t)ps;
+            int have_vec = (mincore(host, len, vec) == 0);
+            for (size_t pg = 0; pg < npages && !stop; ) {
+                if (have_vec && !(vec[pg] & 1)) { pg++; continue; }
+                size_t run = pg;                      /* coalesce resident pages */
+                while (run < npages && (!have_vec || (vec[run] & 1))) run++;
+                uint32_t off0 = (uint32_t)(pg * (size_t)ps);
+                uint32_t rlen = (uint32_t)((run - pg) * (size_t)ps);
+                if (off0 + rlen > len) rlen = len - off0;
+                if (guest_read((uint32_t)va + off0, buf, rlen) == 0) {
+                    for (uint32_t o = 0; o + 4 <= rlen; o += 4) {
+                        uint32_t w;
+                        memcpy(&w, buf + o, 4);
+                        if (cb((uint32_t)va + off0 + o, w, ud) != 0) { stop = 1; break; }
+                    }
+                }
+                pg = run;
+            }
+        }
+    }
+    free(buf);
+    free(vec);
+    return stop ? -1 : 0;
+}
+
 static void free_snapshot(void) {
     if (g_snap) {
         for (int i = 0; i < g_snap_n; i++) free(g_snap[i]);
@@ -293,6 +362,21 @@ void trainer_reset(void) {
     pthread_mutex_unlock(&g_tmu);
 }
 
+struct exact_ud { int type; uint32_t target; uint32_t cap; };
+static int exact_cb(uint32_t va, uint32_t bits, void *p) {
+    struct exact_ud *u = (struct exact_ud *)p;
+    if (!match(u->type, TRAINER_CMP_EXACT, bits, bits, u->target)) return 0;
+    return add_cand(&u->cap, va, bits) != 0;
+}
+
+struct auto_ud { uint32_t cap; };
+static int auto_cb(uint32_t va, uint32_t bits, void *p) {
+    struct auto_ud *u = (struct auto_ud *)p;
+    int k = plausible_kind(bits);
+    if (!k) return 0;
+    return add_cand(&u->cap, va | (k == 2 ? 1u : 0u), bits) != 0;
+}
+
 /* First scan for an exact value. Returns hit count, or a negative TRAINER_ERR_*. */
 int64_t trainer_first_scan(int type, uint32_t target_bits) {
     pthread_mutex_lock(&g_tmu);
@@ -300,24 +384,10 @@ int64_t trainer_first_scan(int type, uint32_t target_bits) {
     g_type = type;
     if (refresh_regions() <= 0) { pthread_mutex_unlock(&g_tmu); return TRAINER_ERR_NOT_RUNNING; }
 
-    uint8_t *buf = (uint8_t *)malloc(CHUNK);
-    if (!buf) { pthread_mutex_unlock(&g_tmu); return TRAINER_ERR_NO_MEMORY; }
-    uint32_t cap = 0;
-    int full = 0;
-    for (int r = 0; r < g_nregions && !full; r++) {
-        for (uint64_t va = g_regions[r].start; va < g_regions[r].end && !full; va += CHUNK) {
-            uint32_t len = (uint32_t)((g_regions[r].end - va) < CHUNK ? (g_regions[r].end - va) : CHUNK);
-            if (guest_read((uint32_t)va, buf, len) != 0) continue;
-            for (uint32_t off = 0; off + 4 <= len; off += 4) {
-                uint32_t v;
-                memcpy(&v, buf + off, 4);
-                if (match(type, TRAINER_CMP_EXACT, v, v, target_bits)) {
-                    if (add_cand(&cap, (uint32_t)va + off, v) != 0) { full = 1; break; }
-                }
-            }
-        }
-    }
-    free(buf);
+    struct exact_ud u = { type, target_bits, 0 };
+    int rc = scan_resident(exact_cb, &u);
+    if (rc == -2) { pthread_mutex_unlock(&g_tmu); return TRAINER_ERR_NO_MEMORY; }
+    int full = (rc == -1);
     g_have_scan = 1;
     int64_t n = g_ncand;
     pthread_mutex_unlock(&g_tmu);
@@ -325,34 +395,22 @@ int64_t trainer_first_scan(int type, uint32_t target_bits) {
     return n;
 }
 
-/* First scan when the value is unknown (e.g. a health bar): snapshot everything. */
+/* First scan when the value is unknown (health bar, Devil Trigger gauge): keep every word that
+ * looks like a counter, as an int or a float (TRAINER_TYPE_AUTO). No full-memory snapshot. */
 int64_t trainer_unknown_scan(int type) {
+    (void)type;
     pthread_mutex_lock(&g_tmu);
     reset_scan_locked();
-    g_type = type;
+    g_type = TRAINER_TYPE_AUTO;
     if (refresh_regions() <= 0) { pthread_mutex_unlock(&g_tmu); return TRAINER_ERR_NOT_RUNNING; }
-    uint64_t total = 0;
-    for (int r = 0; r < g_nregions; r++) total += g_regions[r].end - g_regions[r].start;
-    if (total > MAX_SNAPSHOT) { pthread_mutex_unlock(&g_tmu); return TRAINER_ERR_TOO_BIG; }
-
-    size_t nreg = (size_t)(unsigned)g_nregions & (MAX_REGIONS * 2 - 1);
-    g_snap = (uint8_t **)calloc(nreg, sizeof(uint8_t *));
-    g_snap_regions = (region_t *)calloc(nreg, sizeof(region_t));
-    if (!g_snap || !g_snap_regions) { reset_scan_locked(); pthread_mutex_unlock(&g_tmu); return TRAINER_ERR_NO_MEMORY; }
-    for (int r = 0; r < g_nregions; r++) {
-        uint32_t len = g_regions[r].end - g_regions[r].start;
-        uint8_t *p = (uint8_t *)malloc(len);
-        if (!p) { reset_scan_locked(); pthread_mutex_unlock(&g_tmu); return TRAINER_ERR_NO_MEMORY; }
-        if (guest_read(g_regions[r].start, p, len) != 0) memset(p, 0, len);
-        g_snap[g_snap_n] = p;
-        g_snap_regions[g_snap_n] = g_regions[r];
-        g_snap_n++;
-    }
+    struct auto_ud u = { 0 };
+    int rc = scan_resident(auto_cb, &u);
+    if (rc == -2) { pthread_mutex_unlock(&g_tmu); return TRAINER_ERR_NO_MEMORY; }
     g_have_scan = 1;
-    int64_t words = (int64_t)(total / 4);
+    int64_t n = g_ncand;
     pthread_mutex_unlock(&g_tmu);
-    TLOG("unknown scan type=%d -> snapshot %llu bytes", type, (unsigned long long)total);
-    return words;
+    TLOG("auto scan -> %lld candidates%s", (long long)n, rc == -1 ? " (capped)" : "");
+    return rc == -1 ? TRAINER_ERR_TOO_BIG : n;
 }
 
 /* Narrow the current results. Returns remaining hit count or TRAINER_ERR_*. */
@@ -361,41 +419,11 @@ int64_t trainer_next_scan(int cmp, uint32_t target_bits) {
     if (!g_have_scan) { pthread_mutex_unlock(&g_tmu); return TRAINER_ERR_NO_SCAN; }
     refresh_regions();
 
-    if (g_snap) {
-        /* Turn the snapshot into an explicit candidate list. */
-        uint8_t *buf = (uint8_t *)malloc(CHUNK);
-        if (!buf) { pthread_mutex_unlock(&g_tmu); return TRAINER_ERR_NO_MEMORY; }
-        uint32_t cap = 0;
-        int full = 0;
-        for (int r = 0; r < g_snap_n && !full; r++) {
-            region_t rg = g_snap_regions[r];
-            for (uint64_t va = rg.start; va < rg.end && !full; va += CHUNK) {
-                uint32_t len = (uint32_t)((rg.end - va) < CHUNK ? (rg.end - va) : CHUNK);
-                if (guest_read((uint32_t)va, buf, len) != 0) continue;
-                const uint8_t *old = g_snap[r] + (va - rg.start);
-                for (uint32_t off = 0; off + 4 <= len; off += 4) {
-                    uint32_t cur, prev;
-                    memcpy(&cur, buf + off, 4);
-                    memcpy(&prev, old + off, 4);
-                    if (match(g_type, cmp, cur, prev, target_bits)) {
-                        if (add_cand(&cap, (uint32_t)va + off, cur) != 0) { full = 1; break; }
-                    }
-                }
-            }
-        }
-        free(buf);
-        free_snapshot();
-        int64_t n = g_ncand;
-        pthread_mutex_unlock(&g_tmu);
-        TLOG("next scan (from snapshot) cmp=%d -> %lld", cmp, (long long)n);
-        return full ? TRAINER_ERR_TOO_BIG : n;
-    }
-
     uint32_t keep = 0;
     for (uint32_t i = 0; i < g_ncand; i++) {
         uint32_t cur;
-        if (guest_read(g_cand[i].va, &cur, 4) != 0) continue;
-        if (match(g_type, cmp, cur, g_cand[i].prev, target_bits)) {
+        if (guest_read(CAND_VA(g_cand[i]), &cur, 4) != 0) continue;
+        if (match_cand(&g_cand[i], cmp, cur, target_bits)) {
             g_cand[keep].va = g_cand[i].va;
             g_cand[keep].prev = cur;
             keep++;
@@ -410,14 +438,12 @@ int64_t trainer_next_scan(int cmp, uint32_t target_bits) {
 int trainer_get_results(uint32_t *vas, uint32_t *vals, int max) {
     pthread_mutex_lock(&g_tmu);
     int n = 0;
-    if (!g_snap) {
-        for (uint32_t i = 0; i < g_ncand && n < max; i++) {
-            uint32_t cur;
-            if (guest_read(g_cand[i].va, &cur, 4) != 0) continue;
-            vas[n] = g_cand[i].va;
-            vals[n] = cur;
-            n++;
-        }
+    for (uint32_t i = 0; i < g_ncand && n < max; i++) {
+        uint32_t cur;
+        if (guest_read(CAND_VA(g_cand[i]), &cur, 4) != 0) continue;
+        vas[n] = g_cand[i].va;     /* bit 0 set = float (AUTO scans) */
+        vals[n] = cur;
+        n++;
     }
     pthread_mutex_unlock(&g_tmu);
     return n;

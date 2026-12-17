@@ -86,7 +86,23 @@ public class TrainerPanel extends FrameLayout {
     private static final int COL_DIM     = Color.rgb(170, 150, 170);
 
     private final Handler ui = new Handler(Looper.getMainLooper());
-    private final ExecutorService worker = Executors.newSingleThreadExecutor();
+    /* Low priority so a memory scan never competes with the game threads. */
+    private final ExecutorService worker = Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "HellgateScan");
+        t.setPriority(Thread.MIN_PRIORITY);
+        return t;
+    });
+    /** True after an "unknown value" scan: each result is an int or a float (bit 0 of its address). */
+    private boolean autoMode = false;
+
+    private int resultType(int rawAddr) {
+        if (autoMode) {
+            return (rawAddr & 1) != 0 ? NativeEngineBridge.TRAINER_TYPE_FLOAT : NativeEngineBridge.TRAINER_TYPE_INT32;
+        }
+        return searchType;
+    }
+
+    private static int resultAddr(int rawAddr) { return rawAddr & ~3; }
     private UiSfx sfx;
     private Runnable onClose;
 
@@ -158,6 +174,7 @@ public class TrainerPanel extends FrameLayout {
             runUnknownScan();
         } else {
             NativeEngineBridge.nativeTrainerReset();
+            autoMode = false;
             haveScan = false;
             resultsBox.removeAllViews();
             edtValue.setText("");
@@ -173,19 +190,20 @@ public class TrainerPanel extends FrameLayout {
         int got = NativeEngineBridge.nativeTrainerGetResults(resAddrs, resVals);
         int pick = -1;
         for (int i = 0; i < got && pick < 0; i++) {
-            if (isFloatCheat(c)) {
+            if (resultType(resAddrs[i]) == NativeEngineBridge.TRAINER_TYPE_FLOAT) {
                 float v = Float.intBitsToFloat(resVals[i]);
                 if (v > 0.5f && v < 1.0e6f) pick = i;
             } else {
-                pick = i;
+                int v = resVals[i];
+                if (v >= 1 && v <= 1000000) pick = i;
             }
         }
         if (pick < 0) return false;
         int slot = indexOf(c);
         if (c.on) NativeEngineBridge.nativeTrainerUnlock(slot);
         c.on = false;
-        c.addr = resAddrs[pick];
-        c.type = searchType;
+        c.addr = resultAddr(resAddrs[pick]);
+        c.type = resultType(resAddrs[pick]);
         pendingCheat = null;
         if (c.freezeCurrent) {
             txtStatus.setText("✅ لكيت «" + c.name + "». املي العداد (دمك كامل) وشغّل المفتاح.");
@@ -437,6 +455,7 @@ public class TrainerPanel extends FrameLayout {
         if (busy) return;
         if (t != searchType && haveScan) {
             NativeEngineBridge.nativeTrainerReset();
+            autoMode = false;
             haveScan = false;
             resultsBox.removeAllViews();
             txtStatus.setText("تغيّر النوع، ابدأ بحث جديد.");
@@ -504,7 +523,10 @@ public class TrainerPanel extends FrameLayout {
             @Override public void run() {
                 final long n = NativeEngineBridge.nativeTrainerFirstScan(type, bits);
                 ui.post(new Runnable() {
-                    @Override public void run() { afterScan(n, false); }
+                    @Override public void run() {
+                        autoMode = false;
+                        afterScan(n, false);
+                    }
                 });
             }
         });
@@ -513,12 +535,15 @@ public class TrainerPanel extends FrameLayout {
     private void runUnknownScan() {
         if (busy) return;
         final int type = searchType;
-        setBusy(true, "جاري حفظ حالة الذاكرة… (ثواني)");
+        setBusy(true, "جاري قراءة الذاكرة… (ثواني)");
         worker.execute(new Runnable() {
             @Override public void run() {
                 final long n = NativeEngineBridge.nativeTrainerUnknownScan(type);
                 ui.post(new Runnable() {
-                    @Override public void run() { afterScan(n, true); }
+                    @Override public void run() {
+                        autoMode = n >= 0;
+                        afterScan(n, true);
+                    }
                 });
             }
         });
@@ -532,7 +557,7 @@ public class TrainerPanel extends FrameLayout {
         }
         int bits = 0;
         if (needValue) {
-            Integer b = parseValue(searchType);
+            Integer b = parseValue(autoMode ? NativeEngineBridge.TRAINER_TYPE_FLOAT : searchType);
             if (b == null) {
                 txtStatus.setText("اكتب القيمة الجديدة أول.");
                 return;
@@ -562,7 +587,7 @@ public class TrainerPanel extends FrameLayout {
         haveScan = true;
         if (unknown) {
             txtStatus.setText(pendingCheat != null ? nextStepText()
-                    : "تم الحفظ. خلي القيمة تتغير باللعبة (مثلاً اضربك عدو) ورجع اضغط «نقصت ▼» أو «زادت ▲».");
+                    : "تم. خلي القيمة تتغير باللعبة (مثلاً اضربك عدو) ورجع اضغط «نقصت ▼» أو «زادت ▲». (يدوّر على الأرقام الصحيحة والكسرية سوا)");
             resultsBox.removeAllViews();
             return;
         }
@@ -591,21 +616,22 @@ public class TrainerPanel extends FrameLayout {
         resultsBox.removeAllViews();
         int n = NativeEngineBridge.nativeTrainerGetResults(resAddrs, resVals);
         for (int i = 0; i < n; i++) {
-            final int addr = resAddrs[i];
+            final int addr = resultAddr(resAddrs[i]);
+            final int rtype = resultType(resAddrs[i]);
             LinearLayout row = new LinearLayout(getContext());
             row.setGravity(Gravity.CENTER_VERTICAL);
             row.setPadding(dp(8), dp(4), dp(4), dp(4));
-            TextView t = label(String.format(Locale.US, "0x%08X   %s", addr, fmt(searchType, resVals[i])),
+            TextView t = label(String.format(Locale.US, "0x%08X   %s", addr, fmt(rtype, resVals[i])),
                     12, COL_TEXT, false);
             t.setTypeface(Typeface.MONOSPACE);
             row.addView(t, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
             Button set = button("تعديل", COL_DIM);
             set.setOnClickListener(new OnClickListener() {
-                @Override public void onClick(View v) { writeOnce(addr); }
+                @Override public void onClick(View v) { writeOnce(addr, rtype); }
             });
             Button link = button("ربط", COL_CRIMSON);
             link.setOnClickListener(new OnClickListener() {
-                @Override public void onClick(View v) { chooseCheatFor(addr); }
+                @Override public void onClick(View v) { chooseCheatFor(addr, rtype); }
             });
             row.addView(set);
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
@@ -616,8 +642,8 @@ public class TrainerPanel extends FrameLayout {
         }
     }
 
-    private void writeOnce(int addr) {
-        Integer bits = parseValue(searchType);
+    private void writeOnce(int addr, int type) {
+        Integer bits = parseValue(type);
         if (bits == null) {
             txtStatus.setText("اكتب القيمة اللي تريدها بالمربع وبعدين اضغط «تعديل».");
             return;
@@ -627,7 +653,7 @@ public class TrainerPanel extends FrameLayout {
         showResults();
     }
 
-    private void chooseCheatFor(final int addr) {
+    private void chooseCheatFor(final int addr, final int type) {
         String[] names = new String[CHEATS.length];
         for (int i = 0; i < CHEATS.length; i++) names[i] = CHEATS[i].name;
         new AlertDialog.Builder(getContext(), android.R.style.Theme_DeviceDefault_Dialog_Alert)
@@ -637,7 +663,7 @@ public class TrainerPanel extends FrameLayout {
                     if (c.on) NativeEngineBridge.nativeTrainerUnlock(which);
                     c.on = false;
                     c.addr = addr;
-                    c.type = searchType;
+                    c.type = type;
                     updateCheatRow(c);
                     txtStatus.setText("تم الربط بـ «" + c.name + "». فعّله من اليمين.");
                 })
