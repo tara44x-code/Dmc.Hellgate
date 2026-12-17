@@ -11,6 +11,9 @@
 int hellgate_install_stack_hook(const char *engine_lib_suffix);
 int hellgate_install_log_hook(const char *engine_lib_suffix);
 void hellgate_set_engine_log(const char *path);
+int ue3_set_rule(int slot, int on, int target, const char *prop, const char *src, float value);
+int ue3_report(char *out, int cap);
+int ue3_write_once(int target, const char *prop, float value);
 unsigned hellgate_stack_raised_count(void);
 static int g_stack_patched = 0;
 
@@ -104,4 +107,32 @@ EXPORT JNIEXPORT void JNICALL JNI_FN(nativeSetEngineLogFile)(JNIEnv *env, jclass
     if (!p) return;
     hellgate_set_engine_log(p);
     (*env)->ReleaseStringUTFChars(env, path, p);
+}
+
+/* ---- engine-aware trainer (ue3.c) ---- */
+EXPORT JNIEXPORT jboolean JNICALL JNI_FN(nativeUe3SetRule)(JNIEnv *env, jclass c, jint slot, jboolean on,
+                                                            jint target, jstring prop, jstring src, jfloat value) {
+    (void)c;
+    const char *p = prop ? (*env)->GetStringUTFChars(env, prop, NULL) : NULL;
+    const char *s = src ? (*env)->GetStringUTFChars(env, src, NULL) : NULL;
+    int r = ue3_set_rule((int)slot, on ? 1 : 0, (int)target, p, s, (float)value);
+    if (p) (*env)->ReleaseStringUTFChars(env, prop, p);
+    if (s) (*env)->ReleaseStringUTFChars(env, src, s);
+    return r == 0 ? JNI_TRUE : JNI_FALSE;
+}
+
+EXPORT JNIEXPORT jstring JNICALL JNI_FN(nativeUe3Report)(JNIEnv *env, jclass c) {
+    (void)c;
+    static char buf[16384];
+    ue3_report(buf, (int)sizeof(buf));
+    return (*env)->NewStringUTF(env, buf);
+}
+
+EXPORT JNIEXPORT jboolean JNICALL JNI_FN(nativeUe3WriteOnce)(JNIEnv *env, jclass c, jint target, jstring prop, jfloat value) {
+    (void)c;
+    if (!prop) return JNI_FALSE;
+    const char *p = (*env)->GetStringUTFChars(env, prop, NULL);
+    int r = ue3_write_once((int)target, p, (float)value);
+    (*env)->ReleaseStringUTFChars(env, prop, p);
+    return r == 0 ? JNI_TRUE : JNI_FALSE;
 }

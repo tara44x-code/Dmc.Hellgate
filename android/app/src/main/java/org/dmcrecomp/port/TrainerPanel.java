@@ -307,7 +307,9 @@ public class TrainerPanel extends FrameLayout {
         box.setBackground(neon(Color.argb(160, 230, 40, 70), COL_PANEL));
         sv.addView(box);
 
-        box.addView(label("التفعيلات", 15, COL_TEXT, true));
+        buildSmartSection(box);
+
+        box.addView(label("التفعيلات بالبحث", 15, COL_TEXT, true));
         TextView how = label("1) دوّر على القيمة من جهة اليسار  2) اضغط «ربط» على النتيجة  3) فعّل المفتاح هنا",
                 11, COL_DIM, false);
         how.setPadding(0, dp(2), 0, dp(8));
@@ -351,6 +353,108 @@ public class TrainerPanel extends FrameLayout {
             updateCheatRow(c);
         }
         return sv;
+    }
+
+    /* ================================================================ smart (engine-aware) cheats */
+
+    /* Kept static so they survive closing the panel; the native rules keep running. */
+    private static boolean smartGod = false, smartSlow = false;
+
+    private void buildSmartSection(LinearLayout box) {
+        LinearLayout sec = new LinearLayout(getContext());
+        sec.setOrientation(LinearLayout.VERTICAL);
+        sec.setPadding(dp(10), dp(8), dp(10), dp(8));
+        sec.setBackground(neon(Color.argb(200, 230, 40, 70), Color.argb(140, 40, 6, 16)));
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        slp.bottomMargin = dp(12);
+        sec.addView(label("⚡ تفعيلات ذكية (بدون بحث)", 15, COL_CRIMSON, true));
+        TextView hint = label("تقرا بيانات المحرك نفسه وتلكه اللاعب بالاسم. تجريبية: إذا ما اشتغلت اضغط «فحص المحرك» ودز النتيجة.",
+                11, COL_DIM, false);
+        hint.setPadding(0, dp(2), 0, dp(6));
+        sec.addView(hint);
+
+        sec.addView(smartSwitch("دم لا نهائي", smartGod, on -> {
+            smartGod = on;
+            NativeEngineBridge.nativeUe3SetRule(0, on, NativeEngineBridge.UE3_PAWN, "Health", "HealthMax", 0f);
+        }));
+        sec.addView(smartSwitch("إبطاء اللعب (نص السرعة)", smartSlow, on -> {
+            smartSlow = on;
+            NativeEngineBridge.nativeUe3SetRule(1, on, NativeEngineBridge.UE3_WORLD, "TimeDilation", null, 0.5f);
+            if (!on) {
+                worker.execute(() -> NativeEngineBridge.nativeUe3WriteOnce(NativeEngineBridge.UE3_WORLD, "TimeDilation", 1.0f));
+            }
+        }));
+
+        Button diag = button("🧪 فحص المحرك", COL_VIOLET);
+        diag.setOnClickListener(new OnClickListener() {
+            @Override public void onClick(View v) { runEngineReport(); }
+        });
+        LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        dlp.topMargin = dp(6);
+        sec.addView(diag, dlp);
+        box.addView(sec, slp);
+    }
+
+    private interface Toggle { void set(boolean on); }
+
+    private View smartSwitch(String title, boolean initial, final Toggle t) {
+        LinearLayout row = new LinearLayout(getContext());
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(0, dp(4), 0, dp(4));
+        row.addView(label(title, 14, COL_TEXT, true),
+                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        Switch sw = new Switch(getContext());
+        sw.setChecked(initial);
+        sw.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
+            @Override public void onCheckedChanged(CompoundButton b, boolean checked) {
+                if (sfx != null) sfx.click();
+                t.set(checked);
+            }
+        });
+        row.addView(sw);
+        return row;
+    }
+
+    private void runEngineReport() {
+        if (busy) return;
+        setBusy(true, "جاري فحص المحرك… (ثواني)");
+        worker.execute(new Runnable() {
+            @Override public void run() {
+                String r;
+                try { r = NativeEngineBridge.nativeUe3Report(); } catch (Throwable e) { r = "error: " + e; }
+                final String text = r;
+                ui.post(new Runnable() {
+                    @Override public void run() {
+                        setBusy(false, "تم الفحص.");
+                        showReportDialog(text);
+                    }
+                });
+            }
+        });
+    }
+
+    private void showReportDialog(final String text) {
+        TextView tv = new TextView(getContext());
+        tv.setText(text);
+        tv.setTextIsSelectable(true);
+        tv.setTypeface(Typeface.MONOSPACE);
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10);
+        tv.setTextColor(COL_TEXT);
+        tv.setPadding(dp(14), dp(10), dp(14), dp(10));
+        ScrollView sv = new ScrollView(getContext());
+        sv.addView(tv);
+        new AlertDialog.Builder(getContext(), android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                .setTitle("فحص المحرك")
+                .setView(sv)
+                .setPositiveButton("نسخ", (d, w) -> {
+                    android.content.ClipboardManager cm = (android.content.ClipboardManager)
+                            getContext().getSystemService(android.content.Context.CLIPBOARD_SERVICE);
+                    if (cm != null) cm.setPrimaryClip(android.content.ClipData.newPlainText("engine report", text));
+                })
+                .setNegativeButton("إغلاق", null)
+                .show();
     }
 
     private View buildSearchColumn() {

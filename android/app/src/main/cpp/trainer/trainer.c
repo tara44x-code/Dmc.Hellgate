@@ -527,3 +527,20 @@ void trainer_unlock_all(void) {
 }
 
 uint32_t trainer_float_bits(float f) { return f_bits(f); }
+
+/* ------------------------------------------------------------------ shared with ue3.c */
+int tr_read(uint32_t va, void *dst, uint32_t len) {
+    pthread_mutex_lock(&g_tmu);
+    if (g_nregions == 0) refresh_regions();
+    int r = guest_read(va, dst, len);
+    pthread_mutex_unlock(&g_tmu);
+    return r;
+}
+
+int tr_write(uint32_t va, const void *src, uint32_t len) {
+    pthread_mutex_lock(&g_tmu);
+    if (!in_regions(va, len)) refresh_regions();
+    int r = guest_write(va, src, len);
+    pthread_mutex_unlock(&g_tmu);
+    return r;
+}

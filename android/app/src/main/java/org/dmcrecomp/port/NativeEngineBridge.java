@@ -142,6 +142,14 @@ public class NativeEngineBridge {
     /** Engine log lines (captured from libDmCRecomp) go to this file for the next crash report. */
     public static native void nativeSetEngineLogFile(String path);
 
+    /* ---- engine-aware trainer (cpp/trainer/ue3.c): rules by Unreal property name ---- */
+    public static final int UE3_PAWN = 0, UE3_CONTROLLER = 1, UE3_PRI = 2, UE3_WORLD = 3;
+    /** Keeps target.prop = target.src (if src is not null) or = value, every 100 ms. */
+    public static native boolean nativeUe3SetRule(int slot, boolean on, int target, String prop, String src, float value);
+    public static native boolean nativeUe3WriteOnce(int target, String prop, float value);
+    /** Calibration result plus the interesting properties of the player objects. */
+    public static native String nativeUe3Report();
+
     public static void startEngineLog(java.io.File file) {
         if (!TRAINER_AVAILABLE) return;
         try { nativeSetEngineLogFile(file.getAbsolutePath()); } catch (Throwable ignored) { }
