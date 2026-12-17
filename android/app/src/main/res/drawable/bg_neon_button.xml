@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Dmc.Hellgate neon menu button: crimson/violet glow ring, brighter when pressed or focused. -->
+<selector xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:state_enabled="false">
+        <shape android:shape="rectangle">
+            <corners android:radius="14dp" />
+            <solid android:color="#80140A14" />
+            <stroke android:width="1.5dp" android:color="#555A4A5A" />
+        </shape>
+    </item>
+    <item android:state_pressed="true">
+        <layer-list>
+            <item><shape><corners android:radius="16dp" /><stroke android:width="6dp" android:color="#55FF2A5A" /></shape></item>
+            <item android:left="3dp" android:top="3dp" android:right="3dp" android:bottom="3dp">
+                <shape><corners android:radius="13dp" />
+                    <gradient android:angle="0" android:startColor="#E0701030" android:endColor="#C0401070" />
+                    <stroke android:width="2dp" android:color="#FFFF4D7A" /></shape>
+            </item>
+        </layer-list>
+    </item>
+    <item android:state_focused="true">
+        <layer-list>
+            <item><shape><corners android:radius="16dp" /><stroke android:width="6dp" android:color="#44B266FF" /></shape></item>
+            <item android:left="3dp" android:top="3dp" android:right="3dp" android:bottom="3dp">
+                <shape><corners android:radius="13dp" />
+                    <gradient android:angle="0" android:startColor="#C0400A28" android:endColor="#A02A0A50" />
+                    <stroke android:width="2dp" android:color="#FFC28AFF" /></shape>
+            </item>
+        </layer-list>
+    </item>
+    <item android:state_selected="true">
+        <layer-list>
+            <item><shape><corners android:radius="16dp" /><stroke android:width="6dp" android:color="#44FF2A5A" /></shape></item>
+            <item android:left="3dp" android:top="3dp" android:right="3dp" android:bottom="3dp">
+                <shape><corners android:radius="13dp" />
+                    <gradient android:angle="0" android:startColor="#C05A0C24" android:endColor="#A02A0A50" />
+                    <stroke android:width="2dp" android:color="#FFFF3D68" /></shape>
+            </item>
+        </layer-list>
+    </item>
+    <item>
+        <layer-list>
+            <item><shape><corners android:radius="16dp" /><stroke android:width="5dp" android:color="#22B266FF" /></shape></item>
+            <item android:left="3dp" android:top="3dp" android:right="3dp" android:bottom="3dp">
+                <shape><corners android:radius="13dp" />
+                    <solid android:color="#A0120812" />
+                    <stroke android:width="1.5dp" android:color="#CC9A5BFF" /></shape>
+            </item>
+        </layer-list>
+    </item>
+</selector>

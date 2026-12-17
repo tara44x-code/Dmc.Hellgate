@@ -34,6 +34,7 @@ import android.widget.AdapterView;
 import android.widget.ArrayAdapter;
 import android.widget.Button;
 import android.widget.CheckBox;
+import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.ProgressBar;
 import android.widget.SeekBar;
@@ -71,6 +72,8 @@ public class LauncherActivity extends Activity
     private static final String KEY_TOGGLE_ST  = "toggle_stances";
     private static final String KEY_CAM_SENS   = "camera_sens_x10";   /* 3..30 = 0.3x..3.0x */
     private static final String KEY_VK_DRIVER  = "vulkan_driver_id";
+    private static final String KEY_UI_SOUNDS  = "ui_sounds";
+    private static final String KEY_TRAINER_FAB = "trainer_fab";
     private static final int    CAM_SENS_MIN_X10 = 3;
     private static final int    CAM_SENS_DEF_X10 = 10;
 
@@ -163,6 +166,20 @@ public class LauncherActivity extends Activity
     private String logoLoadedForDir;
     private Runnable pendingLandscapeLaunch;
 
+    /* ---- Dmc.Hellgate launcher ---- */
+    private LoopingVideoView themeVideo;
+    private View contentPanel;
+    private View[] pages;
+    private Button[] menuButtons;
+    private int currentPage = -1;
+    private UiSfx sfx;
+    private CheckBox chkUiSounds;
+    private CheckBox chkTrainerButton;
+    private TextView txtTabletHint;
+    private View btnTrainerFab;
+    private FrameLayout trainerHost;
+    private TrainerPanel trainerPanel;
+
     private String selectedGameDir;
     private boolean gameDirValid;
     private boolean launchBusy;
@@ -185,7 +202,8 @@ public class LauncherActivity extends Activity
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
+        /* Dmc.Hellgate: the launcher is landscape like the game (tablet first). */
+        setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
         requestWindowFeature(Window.FEATURE_NO_TITLE);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
 
@@ -216,12 +234,15 @@ public class LauncherActivity extends Activity
         updateGamepadStatusLabel();
         if (gameplayActive) {
             startFpsOverlay();
+        } else if (themeVideo != null && launcherContainer.getVisibility() == View.VISIBLE) {
+            themeVideo.resumePlayback();
         }
     }
 
     @Override
     protected void onPause() {
         stopFpsOverlay(false);
+        if (themeVideo != null) themeVideo.pausePlayback();
         super.onPause();
     }
 
@@ -236,6 +257,7 @@ public class LauncherActivity extends Activity
     @Override
     protected void onDestroy() {
         stopFpsOverlay(true);
+        if (sfx != null) sfx.release();
         NativeEngineBridge.nativeShutdown();
         ioExecutor.shutdownNow();
         super.onDestroy();
@@ -243,6 +265,22 @@ public class LauncherActivity extends Activity
 
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
+        if (event.getKeyCode() == KeyEvent.KEYCODE_BACK) {
+            if (trainerHost != null && trainerHost.getVisibility() == View.VISIBLE) {
+                if (event.getAction() == KeyEvent.ACTION_UP) closeTrainer();
+                return true;
+            }
+            if (!gameplayActive && currentPage >= 0) {
+                if (event.getAction() == KeyEvent.ACTION_UP) {
+                    if (sfx != null) sfx.back();
+                    showPage(-1);
+                }
+                return true;
+            }
+        }
+        if (trainerHost != null && trainerHost.getVisibility() == View.VISIBLE) {
+            return super.dispatchKeyEvent(event);   /* trainer open: keys go to its widgets */
+        }
         if (gamepadMapper.onKeyEvent(event)) {
             return true;
         }
@@ -404,6 +442,7 @@ public class LauncherActivity extends Activity
         btnAddDriver.setOnClickListener(v -> openDriverZipPicker());
         btnRemoveDriver.setOnClickListener(v -> removeSelectedCustomDriver());
         btnStart.setOnClickListener(v -> startEngineLaunch());
+        initHellgateUi();
     }
 
     @SuppressWarnings("deprecation")
@@ -536,6 +575,9 @@ public class LauncherActivity extends Activity
         spnFpsCap.setSelection(Math.max(0, Math.min(FPS_CAP_VALUES.length - 1, prefs.getInt(KEY_FPS_IDX, 0))));
         chkSkipMovies.setChecked(prefs.getBoolean(KEY_SKIP_MOVIE, true));
         chkToggleStances.setChecked(prefs.getBoolean(KEY_TOGGLE_ST, true));
+        chkUiSounds.setChecked(prefs.getBoolean(KEY_UI_SOUNDS, true));
+        sfx.setEnabled(chkUiSounds.isChecked());
+        chkTrainerButton.setChecked(prefs.getBoolean(KEY_TRAINER_FAB, true));
         int sensX10 = Math.max(CAM_SENS_MIN_X10, Math.min(CAM_SENS_MIN_X10 + seekCameraSens.getMax(),
                 prefs.getInt(KEY_CAM_SENS, CAM_SENS_DEF_X10)));
         seekCameraSens.setProgress(sensX10 - CAM_SENS_MIN_X10);
@@ -563,6 +605,8 @@ public class LauncherActivity extends Activity
         ed.putInt(KEY_FPS_IDX, spnFpsCap.getSelectedItemPosition());
         ed.putBoolean(KEY_SKIP_MOVIE, chkSkipMovies.isChecked());
         ed.putBoolean(KEY_TOGGLE_ST, chkToggleStances.isChecked());
+        ed.putBoolean(KEY_UI_SOUNDS, chkUiSounds.isChecked());
+        ed.putBoolean(KEY_TRAINER_FAB, chkTrainerButton.isChecked());
         ed.putInt(KEY_CAM_SENS, cameraSensX10());
         ed.putString(KEY_VK_DRIVER, selectedDriverId);
         ed.apply();
@@ -910,9 +954,10 @@ public class LauncherActivity extends Activity
          * first, then start the engine once the window is actually landscape. */
         launchBusy = true;
         refreshStartButtonState();
-        btnStart.setText(R.string.status_rotating);
-        txtEngineStatus.setText(R.string.status_rotating);
+        btnStart.setText(R.string.status_starting);
+        txtEngineStatus.setText(R.string.status_starting);
         txtEngineStatus.setTextColor(getColor(R.color.text_secondary));
+        showPage(-1);
         setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
         runWhenLandscape(this::launchEngineInLandscape);
     }
@@ -947,8 +992,13 @@ public class LauncherActivity extends Activity
     }
 
     private void returnToPortraitLauncher() {
+        /* Name kept from upstream; Dmc.Hellgate stays landscape. */
         cancelPendingLandscapeLaunch();
-        setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
+        setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
+        closeTrainer();
+        if (btnTrainerFab != null) btnTrainerFab.setVisibility(View.GONE);
+        TrainerPanel.forgetSession();
+        if (themeVideo != null) themeVideo.resumePlayback();
     }
 
     private void launchEngineInLandscape() {
@@ -1054,8 +1104,12 @@ public class LauncherActivity extends Activity
                 gameplayActive = true;
                 splashSurfaceView.setVisibility(View.GONE);
                 launcherContainer.setVisibility(View.GONE);
+                if (themeVideo != null) themeVideo.pausePlayback();
                 touchGamepadOverlay.setVisibility(
                         gamepadMapper.isPhysicalConnected() ? View.GONE : View.VISIBLE);
+                if (btnTrainerFab != null) {
+                    btnTrainerFab.setVisibility(chkTrainerButton.isChecked() ? View.VISIBLE : View.GONE);
+                }
                 startFpsOverlay();
                 txtEngineStatus.setText(message);
                 txtEngineStatus.setTextColor(getColor(R.color.status_ok));
@@ -1073,6 +1127,7 @@ public class LauncherActivity extends Activity
         runOnUiThread(() -> {
             if (visible) {
                 launcherContainer.setVisibility(View.GONE);
+                if (themeVideo != null) themeVideo.pausePlayback();
                 splashSurfaceView.setVisibility(View.VISIBLE);
             } else {
                 splashSurfaceView.setVisibility(View.GONE);
@@ -1108,6 +1163,157 @@ public class LauncherActivity extends Activity
                 updateFpsPillPosition();
             }
         });
+    }
+
+    /* ================================================================
+     * Dmc.Hellgate: menu pages, theme video, sounds, tablet tuning, trainer
+     * ================================================================ */
+
+    private void initHellgateUi() {
+        sfx = new UiSfx(this);
+
+        themeVideo = findViewById(R.id.themeVideo);
+        themeVideo.setVideoResource(R.raw.hellgate_theme);
+        contentPanel = findViewById(R.id.contentPanel);
+        pages = new View[] {
+                findViewById(R.id.pageGame),
+                findViewById(R.id.pageGraphics),
+                findViewById(R.id.pageControls),
+                findViewById(R.id.pageTrainer),
+                findViewById(R.id.pageSystem)
+        };
+        menuButtons = new Button[] {
+                findViewById(R.id.btnMenuGame),
+                findViewById(R.id.btnMenuGraphics),
+                findViewById(R.id.btnMenuControls),
+                findViewById(R.id.btnMenuTrainer),
+                findViewById(R.id.btnMenuSystem)
+        };
+        for (int i = 0; i < menuButtons.length; i++) {
+            final int page = i;
+            menuButtons[i].setOnClickListener(v -> showPage(currentPage == page ? -1 : page));
+            menuButtons[i].setOnFocusChangeListener((v, hasFocus) -> {
+                if (hasFocus) sfx.hover();
+            });
+        }
+        btnStart.setOnFocusChangeListener((v, hasFocus) -> {
+            if (hasFocus) sfx.hover();
+        });
+        Button btnExit = findViewById(R.id.btnMenuExit);
+        btnExit.setOnClickListener(v -> {
+            sfx.back();
+            finishAndRemoveTask();
+        });
+
+        chkUiSounds = findViewById(R.id.chkUiSounds);
+        chkUiSounds.setOnCheckedChangeListener((b, on) -> {
+            sfx.setEnabled(on);
+            if (!suppressGraphicsUiEvents) savePreferences();   /* not while restoring prefs */
+        });
+        chkTrainerButton = findViewById(R.id.chkTrainerButton);
+        chkTrainerButton.setOnCheckedChangeListener((b, on) -> {
+            if (!suppressGraphicsUiEvents) savePreferences();
+            if (gameplayActive && btnTrainerFab != null) {
+                btnTrainerFab.setVisibility(on ? View.VISIBLE : View.GONE);
+            }
+        });
+
+        txtTabletHint = findViewById(R.id.txtTabletHint);
+        Button btnTablet = findViewById(R.id.btnTabletPreset);
+        btnTablet.setOnClickListener(v -> applyTabletTuning());
+
+        btnTrainerFab = findViewById(R.id.btnTrainerFab);
+        btnTrainerFab.setOnClickListener(v -> openTrainer());
+        trainerHost = findViewById(R.id.trainerHost);
+
+        /* Click sound on every control of the launcher (listeners are not replaced). */
+        sfx.attach(launcherContainer);
+        showPage(-1);
+        btnStart.requestFocus();
+    }
+
+    /** Shows one content page next to the menu, or hides the panel for page -1. */
+    private void showPage(int page) {
+        if (pages == null) return;
+        currentPage = page;
+        for (int i = 0; i < pages.length; i++) {
+            pages[i].setVisibility(i == page ? View.VISIBLE : View.GONE);
+            menuButtons[i].setSelected(i == page);
+        }
+        if (page < 0) {
+            contentPanel.setVisibility(View.GONE);
+            return;
+        }
+        if (contentPanel.getVisibility() != View.VISIBLE) {
+            contentPanel.setAlpha(0f);
+            contentPanel.setTranslationX(-40f);
+            contentPanel.setVisibility(View.VISIBLE);
+            contentPanel.animate().alpha(1f).translationX(0f).setDuration(180).start();
+        }
+        View scroll = findViewById(R.id.launcherScroll);
+        if (scroll != null) scroll.scrollTo(0, 0);
+    }
+
+    /**
+     * One-tap tuning by SoC class. Snapdragon 8 Elite / 8 Elite Gen 5 / 8 Gen 3 (e.g. REDMAGIC
+     * Astra, SM8750) get the High 1080p preset with full effects at 60 FPS; 8 Gen 2 / 8+ Gen 1
+     * get Balanced 900p; anything else gets Performance 720p with Performance Boost.
+     */
+    private void applyTabletTuning() {
+        String soc = (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) ? Build.SOC_MODEL : "";
+        if (soc == null) soc = "";
+        String s = soc.toUpperCase(Locale.US);
+        int preset;
+        boolean boost;
+        String label;
+        if (s.startsWith("SM8750") || s.startsWith("SM8850") || s.startsWith("SM8650") || s.startsWith("SM8735")) {
+            preset = ConfigGenerator.PRESET_HIGH_1080P;
+            boost = false;
+            label = "High 1080p • 60 FPS • full effects";
+        } else if (s.startsWith("SM8550") || s.startsWith("SM8475") || s.startsWith("SM7675") || s.startsWith("SM8635")) {
+            preset = ConfigGenerator.PRESET_BALANCED_900P;
+            boost = false;
+            label = "Balanced 900p • 60 FPS";
+        } else {
+            preset = ConfigGenerator.PRESET_PERFORMANCE_720P;
+            boost = true;
+            label = "Performance 720p • 60 FPS • Performance Boost";
+        }
+        suppressGraphicsUiEvents = true;
+        spnGraphicsPreset.setSelection(spinnerPositionForPreset(preset), false);
+        spnFpsCap.setSelection(0, false);   /* 60 FPS */
+        savedPerfBoostPref = boost;
+        suppressGraphicsUiEvents = false;
+        updatePerfBoostUiState();
+        applyPresetSurfaceSize(preset);
+        savePreferences();
+        String socName = soc.isEmpty() ? Build.HARDWARE : soc;
+        txtTabletHint.setText(getString(R.string.tablet_applied_fmt, label + "  (" + socName + ")"));
+        txtTabletHint.setTextColor(getColor(R.color.status_ok));
+    }
+
+    private void openTrainer() {
+        if (!gameplayActive || trainerHost == null) return;
+        sfx.click();
+        if (trainerPanel == null) {
+            trainerPanel = new TrainerPanel(this);
+            trainerPanel.setSfx(sfx);
+            trainerPanel.setOnClose(this::closeTrainer);
+            trainerHost.addView(trainerPanel, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        }
+        trainerPanel.refresh();
+        trainerHost.setVisibility(View.VISIBLE);
+        btnTrainerFab.setVisibility(View.GONE);
+    }
+
+    private void closeTrainer() {
+        if (trainerHost == null || trainerHost.getVisibility() != View.VISIBLE) return;
+        trainerHost.setVisibility(View.GONE);
+        applyImmersiveFullscreen();   /* the number keyboard may have shown the system bars */
+        if (gameplayActive && chkTrainerButton.isChecked()) {
+            btnTrainerFab.setVisibility(View.VISIBLE);
+        }
     }
 
     @Override

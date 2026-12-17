@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">DmC Recomp</string>
-    <string name="launcher_title">DEVIL MAY CRY</string>
-    <string name="launcher_tagline">ANDROID NATIVE PORT</string>
+    <string name="app_name">Dmc.Hellgate</string>
+    <string name="launcher_title">DMC · HELLGATE</string>
+    <string name="launcher_tagline">TABLET EDITION • NATIVE ARM64</string>
     <string name="launcher_subtitle">Static x86-32 Recompilation • ARM64 Native (DXVK Vulkan)</string>
     <string name="cd_game_logo">Game logo from your DmC install</string>
     <string name="chip_arch">ARM64</string>
@@ -56,4 +56,28 @@
     <string name="dlc_bone">Bone Pack</string>
     <string name="dlc_samurai">Samurai Pack</string>
     <string name="dlc_gold">Gold Pack</string>
+
+    <!-- Dmc.Hellgate -->
+    <string name="menu_game">▸  Game Folder</string>
+    <string name="menu_graphics">▸  Graphics</string>
+    <string name="menu_controls">▸  Controls</string>
+    <string name="menu_trainer">▸  Trainer</string>
+    <string name="menu_system">▸  System</string>
+    <string name="menu_exit">▸  Exit</string>
+    <string name="section_tablet">Tablet Tuning</string>
+    <string name="tablet_hint">One tap sets the best settings for this device: render resolution, 60 FPS cap and full effects on Snapdragon 8 Elite class GPUs, lighter settings on older chips.</string>
+    <string name="btn_tablet_preset">⚡  Auto-tune for this device</string>
+    <string name="tablet_applied_fmt">Applied: %1$s</string>
+    <string name="chk_ui_sounds">Button sounds</string>
+    <string name="section_trainer">Trainer</string>
+    <string name="chk_trainer_button">Show the ⚡ trainer button in game</string>
+    <string name="trainer_help">المدرب يشتغل داخل اللعبة: اضغط زر ⚡ بطرف الشاشة اليسار.
+
+• دوّر على القيمة (مثلاً عدد الـ Red Orbs) واضغط «بحث جديد».
+• غيّرها باللعبة وصفّي لحد ما تبقى نتيجة وحدة.
+• اضغط «ربط» واختار التفعيل (دم، Devil Trigger، Orbs…) وشغّل المفتاح.
+
+للدم والـ Devil Trigger: اختار «كسري» واضغط «قيمة مجهولة»، خلي عدو يضربك، اضغط «نقصت ▼»، وكرر.
+
+العناوين تتغير كل ما تفتح اللعبة من جديد، فلازم تربطها مرة ثانية.</string>
 </resources>

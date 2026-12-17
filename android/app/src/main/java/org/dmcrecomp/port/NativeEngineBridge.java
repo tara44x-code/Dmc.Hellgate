@@ -102,4 +102,27 @@ public class NativeEngineBridge {
     public static native int nativeGetUiContext();
 
     public static native void nativeShutdown();
+
+    /* ---- Dmc.Hellgate trainer (cpp/trainer.c). Values are raw 32-bit patterns:
+     * int32 as-is, float via Float.floatToRawIntBits / Float.intBitsToFloat. ---- */
+    public static final int TRAINER_TYPE_INT32 = 0;
+    public static final int TRAINER_TYPE_FLOAT = 1;
+    public static final int TRAINER_CMP_EXACT = 0;
+    public static final int TRAINER_CMP_INCREASED = 1;
+    public static final int TRAINER_CMP_DECREASED = 2;
+    public static final int TRAINER_CMP_CHANGED = 3;
+    public static final int TRAINER_CMP_UNCHANGED = 4;
+    public static final long TRAINER_READ_FAILED = 0x100000000L;
+
+    /** Returns hit count, or negative: -1 game not running, -2 out of memory, -3 no scan, -4 too many. */
+    public static native long nativeTrainerFirstScan(int type, int bits);
+    public static native long nativeTrainerUnknownScan(int type);
+    public static native long nativeTrainerNextScan(int cmp, int bits);
+    public static native int nativeTrainerGetResults(int[] addrs, int[] values);
+    public static native void nativeTrainerReset();
+    public static native long nativeTrainerRead(int addr);
+    public static native boolean nativeTrainerWrite(int addr, int bits);
+    public static native boolean nativeTrainerLock(int slot, int addr, int type, int bits);
+    public static native void nativeTrainerUnlock(int slot);
+    public static native void nativeTrainerUnlockAll();
 }

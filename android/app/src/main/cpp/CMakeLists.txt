@@ -183,6 +183,8 @@ target_compile_options(recomp_dispatch PRIVATE -O2 ${DMC_LIFTED_COMMON_FLAGS})
 # 6. Core DmCRecomp native runtime + Phase 4/5 Win32/CRT/VFS/Audio/Steam/D3D9-DXVK Shims + JNI bridge
 add_library(DmCRecomp SHARED
     "${CMAKE_CURRENT_LIST_DIR}/jni_bridge.c"
+    "${CMAKE_CURRENT_LIST_DIR}/trainer.c"
+    "${CMAKE_CURRENT_LIST_DIR}/trainer_jni.c"
     "${DMC_RECOMP_DIR}/sha256.c"
     "${DMC_RECOMP_DIR}/pe_loader32.c"
     "${DMC_RECOMP_DIR}/guest_alloc.c"

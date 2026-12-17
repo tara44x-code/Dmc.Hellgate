@@ -1,0 +1,617 @@
+package org.dmcrecomp.port;
+
+import android.app.AlertDialog;
+import android.content.Context;
+import android.graphics.Color;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.os.Handler;
+import android.os.Looper;
+import android.text.InputType;
+import android.util.TypedValue;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.Button;
+import android.widget.CompoundButton;
+import android.widget.EditText;
+import android.widget.FrameLayout;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.Switch;
+import android.widget.TextView;
+
+import java.util.Locale;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+/**
+ * In-game trainer overlay for Dmc.Hellgate.
+ *
+ * Left column: named cheats (Infinite Health, Devil Trigger, Red Orbs, ...). Each one is
+ * "linked" to a memory address found with the search on the right, then switched on to lock it.
+ * Right column: classic value search (first scan, then narrow with =, up, down, changed ...).
+ *
+ * Addresses are only valid for the current play session (the game allocates its objects
+ * dynamically), so cheats may need to be linked again after restarting the game.
+ */
+public class TrainerPanel extends FrameLayout {
+
+    /* ---- named cheats ---- */
+    private static final class Cheat {
+        final String name;
+        final String hint;
+        final int preferredType;
+        final boolean freezeCurrent;     /* true: keep the value it had when switched on */
+        final double fixedValue;         /* used when freezeCurrent == false */
+        int addr = 0;
+        int type;
+        boolean on = false;
+        Switch sw;
+        TextView status;
+
+        Cheat(String name, String hint, int type, boolean freezeCurrent, double fixedValue) {
+            this.name = name;
+            this.hint = hint;
+            this.preferredType = type;
+            this.type = type;
+            this.freezeCurrent = freezeCurrent;
+            this.fixedValue = fixedValue;
+        }
+    }
+
+    /* Kept static so links survive closing/opening the panel during one game session. */
+    private static final Cheat[] CHEATS = new Cheat[] {
+            new Cheat("دم لا نهائي", "اربط قيمة الدم وفعّله وانت دمك كامل",
+                    NativeEngineBridge.TRAINER_TYPE_FLOAT, true, 0),
+            new Cheat("Devil Trigger لا نهائي", "اربطه وفعّله والعداد مليان",
+                    NativeEngineBridge.TRAINER_TYPE_FLOAT, true, 0),
+            new Cheat("Red Orbs بلا حدود", "يثبّتها على 999,999",
+                    NativeEngineBridge.TRAINER_TYPE_INT32, false, 999999),
+            new Cheat("نقاط المهارات", "يثبّتها على 99",
+                    NativeEngineBridge.TRAINER_TYPE_INT32, false, 99),
+            new Cheat("Gold Orbs", "يثبّتها على 9",
+                    NativeEngineBridge.TRAINER_TYPE_INT32, false, 9),
+            new Cheat("White Orbs", "يثبّتها على 999",
+                    NativeEngineBridge.TRAINER_TYPE_INT32, false, 999),
+    };
+
+    private static final int MAX_SHOWN = 40;
+
+    private static final int COL_BG      = Color.argb(235, 12, 6, 14);
+    private static final int COL_PANEL   = Color.argb(200, 30, 10, 22);
+    private static final int COL_CRIMSON = Color.rgb(230, 40, 70);
+    private static final int COL_VIOLET  = Color.rgb(170, 90, 255);
+    private static final int COL_TEXT    = Color.rgb(240, 232, 240);
+    private static final int COL_DIM     = Color.rgb(170, 150, 170);
+
+    private final Handler ui = new Handler(Looper.getMainLooper());
+    private final ExecutorService worker = Executors.newSingleThreadExecutor();
+    private UiSfx sfx;
+    private Runnable onClose;
+
+    private int searchType = NativeEngineBridge.TRAINER_TYPE_INT32;
+    private boolean busy = false;
+    private boolean haveScan = false;
+
+    private Button btnTypeInt, btnTypeFloat;
+    private EditText edtValue;
+    private TextView txtStatus;
+    private LinearLayout resultsBox;
+    private Button[] scanButtons;
+
+    private final int[] resAddrs = new int[MAX_SHOWN];
+    private final int[] resVals = new int[MAX_SHOWN];
+
+    public TrainerPanel(Context ctx) {
+        super(ctx);
+        setBackgroundColor(COL_BG);
+        setClickable(true);   /* swallow touches so they never reach the game HUD */
+        build();
+    }
+
+    public void setSfx(UiSfx s) { sfx = s; }
+    public void setOnClose(Runnable r) { onClose = r; }
+
+    /** Called when the game session ends: links point at memory that no longer exists. */
+    public static void forgetSession() {
+        NativeEngineBridge.nativeTrainerUnlockAll();
+        for (Cheat c : CHEATS) {
+            c.on = false;
+            c.addr = 0;
+            c.type = c.preferredType;
+        }
+    }
+
+    public void refresh() {
+        if (busy) return;   /* a scan holds the native lock; never block the UI thread on it */
+        for (Cheat c : CHEATS) updateCheatRow(c);
+        if (haveScan) showResults();
+    }
+
+    /* ================================================================ layout */
+
+    private int dp(float v) {
+        return (int) TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, getResources().getDisplayMetrics());
+    }
+
+    private GradientDrawable neon(int stroke, int fill) {
+        GradientDrawable d = new GradientDrawable();
+        d.setCornerRadius(dp(10));
+        d.setColor(fill);
+        d.setStroke(dp(1.5f), stroke);
+        return d;
+    }
+
+    private TextView label(String s, float sp, int color, boolean bold) {
+        TextView t = new TextView(getContext());
+        t.setText(s);
+        t.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp);
+        t.setTextColor(color);
+        if (bold) t.setTypeface(Typeface.DEFAULT_BOLD);
+        return t;
+    }
+
+    private Button button(String s, int stroke) {
+        Button b = new Button(getContext());
+        b.setText(s);
+        b.setAllCaps(false);
+        b.setTextColor(COL_TEXT);
+        b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        b.setBackground(neon(stroke, Color.argb(150, 20, 8, 20)));
+        b.setMinHeight(dp(40));
+        b.setMinimumHeight(dp(40));
+        b.setPadding(dp(10), 0, dp(10), 0);
+        return b;
+    }
+
+    private void build() {
+        LinearLayout root = new LinearLayout(getContext());
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setPadding(dp(18), dp(12), dp(18), dp(12));
+        addView(root, new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        /* header */
+        LinearLayout head = new LinearLayout(getContext());
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        TextView title = label("HELLGATE TRAINER", 20, COL_CRIMSON, true);
+        title.setLetterSpacing(0.15f);
+        title.setShadowLayer(dp(8), 0, 0, COL_CRIMSON);
+        head.addView(title, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        Button off = button("إيقاف الكل", COL_DIM);
+        off.setOnClickListener(new OnClickListener() {
+            @Override public void onClick(View v) {
+                NativeEngineBridge.nativeTrainerUnlockAll();
+                for (Cheat c : CHEATS) c.on = false;
+                refresh();
+            }
+        });
+        head.addView(off);
+        Button close = button("✕ رجوع للعبة", COL_CRIMSON);
+        close.setOnClickListener(new OnClickListener() {
+            @Override public void onClick(View v) {
+                if (sfx != null) sfx.back();
+                if (onClose != null) onClose.run();
+            }
+        });
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        clp.setMarginStart(dp(8));
+        head.addView(close, clp);
+        root.addView(head);
+
+        LinearLayout cols = new LinearLayout(getContext());
+        cols.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams colsLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
+        colsLp.topMargin = dp(10);
+        root.addView(cols, colsLp);
+
+        cols.addView(buildCheatColumn(), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
+        View gap = new View(getContext());
+        cols.addView(gap, new LinearLayout.LayoutParams(dp(14), 1));
+        cols.addView(buildSearchColumn(), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1.25f));
+    }
+
+    private View buildCheatColumn() {
+        ScrollView sv = new ScrollView(getContext());
+        LinearLayout box = new LinearLayout(getContext());
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(12), dp(10), dp(12), dp(10));
+        box.setBackground(neon(Color.argb(160, 230, 40, 70), COL_PANEL));
+        sv.addView(box);
+
+        box.addView(label("التفعيلات", 15, COL_TEXT, true));
+        TextView how = label("1) دوّر على القيمة من جهة اليسار  2) اضغط «ربط» على النتيجة  3) فعّل المفتاح هنا",
+                11, COL_DIM, false);
+        how.setPadding(0, dp(2), 0, dp(8));
+        box.addView(how);
+
+        for (final Cheat c : CHEATS) {
+            LinearLayout row = new LinearLayout(getContext());
+            row.setOrientation(LinearLayout.VERTICAL);
+            row.setPadding(dp(10), dp(8), dp(10), dp(8));
+            row.setBackground(neon(Color.argb(90, 170, 90, 255), Color.argb(120, 10, 4, 12)));
+            LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            rlp.bottomMargin = dp(8);
+
+            LinearLayout top = new LinearLayout(getContext());
+            top.setGravity(Gravity.CENTER_VERTICAL);
+            top.addView(label(c.name, 14, COL_TEXT, true),
+                    new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            c.sw = new Switch(getContext());
+            c.sw.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
+                @Override public void onCheckedChanged(CompoundButton b, boolean checked) {
+                    if (checked == c.on) return;
+                    if (sfx != null) sfx.click();
+                    setCheat(c, checked);
+                }
+            });
+            top.addView(c.sw);
+            row.addView(top);
+
+            c.status = label("", 11, COL_DIM, false);
+            row.addView(c.status);
+            box.addView(row, rlp);
+            updateCheatRow(c);
+        }
+        return sv;
+    }
+
+    private View buildSearchColumn() {
+        LinearLayout box = new LinearLayout(getContext());
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(12), dp(10), dp(12), dp(10));
+        box.setBackground(neon(Color.argb(160, 170, 90, 255), COL_PANEL));
+
+        box.addView(label("البحث عن قيمة", 15, COL_TEXT, true));
+
+        LinearLayout typeRow = new LinearLayout(getContext());
+        typeRow.setGravity(Gravity.CENTER_VERTICAL);
+        typeRow.setPadding(0, dp(6), 0, dp(6));
+        btnTypeInt = button("رقم صحيح (Orbs)", COL_VIOLET);
+        btnTypeFloat = button("كسري (دم / DT)", COL_VIOLET);
+        btnTypeInt.setOnClickListener(new OnClickListener() {
+            @Override public void onClick(View v) { setSearchType(NativeEngineBridge.TRAINER_TYPE_INT32); }
+        });
+        btnTypeFloat.setOnClickListener(new OnClickListener() {
+            @Override public void onClick(View v) { setSearchType(NativeEngineBridge.TRAINER_TYPE_FLOAT); }
+        });
+        typeRow.addView(btnTypeInt, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        View g = new View(getContext());
+        typeRow.addView(g, new LinearLayout.LayoutParams(dp(8), 1));
+        typeRow.addView(btnTypeFloat, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        box.addView(typeRow);
+
+        edtValue = new EditText(getContext());
+        edtValue.setHint("القيمة اللي تشوفها باللعبة");
+        edtValue.setHintTextColor(COL_DIM);
+        edtValue.setTextColor(COL_TEXT);
+        edtValue.setSingleLine(true);
+        edtValue.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL
+                | InputType.TYPE_NUMBER_FLAG_SIGNED);
+        edtValue.setBackground(neon(Color.argb(140, 240, 232, 240), Color.argb(160, 0, 0, 0)));
+        edtValue.setPadding(dp(10), dp(8), dp(10), dp(8));
+        box.addView(edtValue);
+
+        LinearLayout r1 = new LinearLayout(getContext());
+        r1.setPadding(0, dp(6), 0, 0);
+        LinearLayout r2 = new LinearLayout(getContext());
+        r2.setPadding(0, dp(6), 0, 0);
+        Button bFirst   = button("بحث جديد", COL_CRIMSON);
+        Button bUnknown = button("قيمة مجهولة", COL_CRIMSON);
+        Button bEq      = button("= القيمة", COL_VIOLET);
+        Button bUp      = button("زادت ▲", COL_VIOLET);
+        Button bDown    = button("نقصت ▼", COL_VIOLET);
+        Button bChg     = button("تغيّرت", COL_VIOLET);
+        Button bSame    = button("ما تغيّرت", COL_VIOLET);
+        scanButtons = new Button[] { bFirst, bUnknown, bEq, bUp, bDown, bChg, bSame };
+        addWeighted(r1, bFirst, bUnknown, bEq);
+        addWeighted(r2, bUp, bDown, bChg, bSame);
+        box.addView(r1);
+        box.addView(r2);
+
+        bFirst.setOnClickListener(new OnClickListener() {
+            @Override public void onClick(View v) { runFirstScan(); }
+        });
+        bUnknown.setOnClickListener(new OnClickListener() {
+            @Override public void onClick(View v) { runUnknownScan(); }
+        });
+        bEq.setOnClickListener(new OnClickListener() {
+            @Override public void onClick(View v) { runNext(NativeEngineBridge.TRAINER_CMP_EXACT, true); }
+        });
+        bUp.setOnClickListener(new OnClickListener() {
+            @Override public void onClick(View v) { runNext(NativeEngineBridge.TRAINER_CMP_INCREASED, false); }
+        });
+        bDown.setOnClickListener(new OnClickListener() {
+            @Override public void onClick(View v) { runNext(NativeEngineBridge.TRAINER_CMP_DECREASED, false); }
+        });
+        bChg.setOnClickListener(new OnClickListener() {
+            @Override public void onClick(View v) { runNext(NativeEngineBridge.TRAINER_CMP_CHANGED, false); }
+        });
+        bSame.setOnClickListener(new OnClickListener() {
+            @Override public void onClick(View v) { runNext(NativeEngineBridge.TRAINER_CMP_UNCHANGED, false); }
+        });
+
+        txtStatus = label("مثال: عندك 1250 Red Orbs ← اكتب 1250 واضغط «بحث جديد»، اجمع orbs، "
+                + "اكتب الرقم الجديد واضغط «= القيمة» لحد ما تبقى نتيجة وحدة.", 11, COL_DIM, false);
+        txtStatus.setPadding(0, dp(8), 0, dp(6));
+        box.addView(txtStatus);
+
+        ScrollView sv = new ScrollView(getContext());
+        resultsBox = new LinearLayout(getContext());
+        resultsBox.setOrientation(LinearLayout.VERTICAL);
+        sv.addView(resultsBox);
+        box.addView(sv, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        setSearchType(searchType);
+        return box;
+    }
+
+    private void addWeighted(LinearLayout row, Button... bs) {
+        for (int i = 0; i < bs.length; i++) {
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            if (i > 0) lp.setMarginStart(dp(6));
+            row.addView(bs[i], lp);
+        }
+    }
+
+    private void setSearchType(int t) {
+        if (busy) return;
+        if (t != searchType && haveScan) {
+            NativeEngineBridge.nativeTrainerReset();
+            haveScan = false;
+            resultsBox.removeAllViews();
+            txtStatus.setText("تغيّر النوع، ابدأ بحث جديد.");
+        }
+        searchType = t;
+        boolean isInt = t == NativeEngineBridge.TRAINER_TYPE_INT32;
+        btnTypeInt.setBackground(neon(COL_VIOLET, isInt ? Color.argb(200, 90, 30, 150) : Color.argb(150, 20, 8, 20)));
+        btnTypeFloat.setBackground(neon(COL_VIOLET, !isInt ? Color.argb(200, 90, 30, 150) : Color.argb(150, 20, 8, 20)));
+    }
+
+    /* ================================================================ value helpers */
+
+    /** Parses the value box into a raw 32-bit pattern for the given type, or null if invalid. */
+    private Integer parseValue(int type) {
+        String s = edtValue.getText().toString().trim().replace(",", "");
+        if (s.isEmpty()) return null;
+        try {
+            if (type == NativeEngineBridge.TRAINER_TYPE_FLOAT) {
+                float f = Float.parseFloat(s);
+                if (Float.isNaN(f) || Float.isInfinite(f)) return null;
+                return Float.floatToRawIntBits(f);
+            }
+            double d = Double.parseDouble(s);
+            if (d < Integer.MIN_VALUE || d > Integer.MAX_VALUE) return null;
+            return (int) Math.round(d);
+        } catch (NumberFormatException e) {
+            return null;
+        }
+    }
+
+    private static String fmt(int type, long bits) {
+        if (type == NativeEngineBridge.TRAINER_TYPE_FLOAT) {
+            float f = Float.intBitsToFloat((int) bits);
+            return String.format(Locale.US, "%.2f", f);
+        }
+        return String.format(Locale.US, "%,d", (int) bits);
+    }
+
+    private static String errText(long code) {
+        if (code == -1) return "شغّل اللعبة أول (القائمة تشتغل بس واللعبة شغالة).";
+        if (code == -2) return "الذاكرة ما كفّت، سكّر التطبيقات الثانية وجرب.";
+        if (code == -3) return "سوّ «بحث جديد» أول.";
+        if (code == -4) return "النتائج هواية، استخدم «بحث جديد» بقيمة معروفة بدل المجهولة.";
+        return "خطأ " + code;
+    }
+
+    /* ================================================================ scanning */
+
+    private void setBusy(boolean b, String msg) {
+        busy = b;
+        for (Button x : scanButtons) x.setEnabled(!b);
+        if (msg != null) txtStatus.setText(msg);
+    }
+
+    private void runFirstScan() {
+        if (busy) return;
+        final Integer bits = parseValue(searchType);
+        if (bits == null) {
+            txtStatus.setText("اكتب رقم أول.");
+            return;
+        }
+        final int type = searchType;
+        setBusy(true, "جاري البحث…");
+        worker.execute(new Runnable() {
+            @Override public void run() {
+                final long n = NativeEngineBridge.nativeTrainerFirstScan(type, bits);
+                ui.post(new Runnable() {
+                    @Override public void run() { afterScan(n, false); }
+                });
+            }
+        });
+    }
+
+    private void runUnknownScan() {
+        if (busy) return;
+        final int type = searchType;
+        setBusy(true, "جاري حفظ حالة الذاكرة… (ثواني)");
+        worker.execute(new Runnable() {
+            @Override public void run() {
+                final long n = NativeEngineBridge.nativeTrainerUnknownScan(type);
+                ui.post(new Runnable() {
+                    @Override public void run() { afterScan(n, true); }
+                });
+            }
+        });
+    }
+
+    private void runNext(final int cmp, boolean needValue) {
+        if (busy) return;
+        if (!haveScan) {
+            txtStatus.setText(errText(-3));
+            return;
+        }
+        int bits = 0;
+        if (needValue) {
+            Integer b = parseValue(searchType);
+            if (b == null) {
+                txtStatus.setText("اكتب القيمة الجديدة أول.");
+                return;
+            }
+            bits = b;
+        }
+        final int fbits = bits;
+        setBusy(true, "جاري التصفية…");
+        worker.execute(new Runnable() {
+            @Override public void run() {
+                final long n = NativeEngineBridge.nativeTrainerNextScan(cmp, fbits);
+                ui.post(new Runnable() {
+                    @Override public void run() { afterScan(n, false); }
+                });
+            }
+        });
+    }
+
+    private void afterScan(long n, boolean unknown) {
+        setBusy(false, null);
+        if (n < 0) {
+            if (n != -4) haveScan = false;
+            txtStatus.setText(errText(n));
+            resultsBox.removeAllViews();
+            return;
+        }
+        haveScan = true;
+        if (unknown) {
+            txtStatus.setText("تم الحفظ. خلي القيمة تتغير باللعبة (مثلاً اضربك عدو) ورجع اضغط «نقصت ▼» أو «زادت ▲».");
+            resultsBox.removeAllViews();
+            return;
+        }
+        if (n == 0) {
+            txtStatus.setText("ما لكيت شي. جرب النوع الثاني (صحيح/كسري) أو ابدأ من جديد.");
+        } else if (n > MAX_SHOWN) {
+            txtStatus.setText(String.format(Locale.US, "%,d نتيجة. غيّر القيمة باللعبة وصفّي مرة ثانية.", n));
+        } else {
+            txtStatus.setText(String.format(Locale.US, "%d نتيجة. اضغط «ربط» على الصحيحة.", n));
+        }
+        showResults();
+    }
+
+    private void showResults() {
+        resultsBox.removeAllViews();
+        int n = NativeEngineBridge.nativeTrainerGetResults(resAddrs, resVals);
+        for (int i = 0; i < n; i++) {
+            final int addr = resAddrs[i];
+            LinearLayout row = new LinearLayout(getContext());
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(dp(8), dp(4), dp(4), dp(4));
+            TextView t = label(String.format(Locale.US, "0x%08X   %s", addr, fmt(searchType, resVals[i])),
+                    12, COL_TEXT, false);
+            t.setTypeface(Typeface.MONOSPACE);
+            row.addView(t, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            Button set = button("تعديل", COL_DIM);
+            set.setOnClickListener(new OnClickListener() {
+                @Override public void onClick(View v) { writeOnce(addr); }
+            });
+            Button link = button("ربط", COL_CRIMSON);
+            link.setOnClickListener(new OnClickListener() {
+                @Override public void onClick(View v) { chooseCheatFor(addr); }
+            });
+            row.addView(set);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            lp.setMarginStart(dp(6));
+            row.addView(link, lp);
+            resultsBox.addView(row);
+        }
+    }
+
+    private void writeOnce(int addr) {
+        Integer bits = parseValue(searchType);
+        if (bits == null) {
+            txtStatus.setText("اكتب القيمة اللي تريدها بالمربع وبعدين اضغط «تعديل».");
+            return;
+        }
+        boolean ok = NativeEngineBridge.nativeTrainerWrite(addr, bits);
+        txtStatus.setText(ok ? "تم التعديل." : "ما گدرت أكتب بهذا العنوان.");
+        showResults();
+    }
+
+    private void chooseCheatFor(final int addr) {
+        String[] names = new String[CHEATS.length];
+        for (int i = 0; i < CHEATS.length; i++) names[i] = CHEATS[i].name;
+        new AlertDialog.Builder(getContext(), android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                .setTitle("اربط هذا العنوان بـ")
+                .setItems(names, (d, which) -> {
+                    Cheat c = CHEATS[which];
+                    if (c.on) NativeEngineBridge.nativeTrainerUnlock(which);
+                    c.on = false;
+                    c.addr = addr;
+                    c.type = searchType;
+                    updateCheatRow(c);
+                    txtStatus.setText("تم الربط بـ «" + c.name + "». فعّله من اليمين.");
+                })
+                .setNegativeButton("إلغاء", null)
+                .show();
+    }
+
+    /* ================================================================ cheats */
+
+    private int indexOf(Cheat c) {
+        for (int i = 0; i < CHEATS.length; i++) if (CHEATS[i] == c) return i;
+        return -1;
+    }
+
+    private void setCheat(Cheat c, boolean on) {
+        int slot = indexOf(c);
+        if (!on) {
+            NativeEngineBridge.nativeTrainerUnlock(slot);
+            c.on = false;
+            updateCheatRow(c);
+            return;
+        }
+        if (c.addr == 0) {
+            c.on = false;
+            updateCheatRow(c);
+            txtStatus.setText("«" + c.name + "» مو مربوط. دوّر على قيمته أول.");
+            return;
+        }
+        int bits;
+        if (c.freezeCurrent) {
+            long cur = NativeEngineBridge.nativeTrainerRead(c.addr);
+            if (cur == NativeEngineBridge.TRAINER_READ_FAILED) {
+                c.on = false;
+                c.addr = 0;
+                updateCheatRow(c);
+                txtStatus.setText("العنوان ما بقى صالح (يمكن تغيّرت المرحلة). اربطه من جديد.");
+                return;
+            }
+            bits = (int) cur;
+        } else if (c.type == NativeEngineBridge.TRAINER_TYPE_FLOAT) {
+            bits = Float.floatToRawIntBits((float) c.fixedValue);
+        } else {
+            bits = (int) c.fixedValue;
+        }
+        c.on = NativeEngineBridge.nativeTrainerLock(slot, c.addr, c.type, bits);
+        if (!c.on) txtStatus.setText("ما گدرت أثبّت القيمة. اربطه من جديد.");
+        updateCheatRow(c);
+    }
+
+    private void updateCheatRow(Cheat c) {
+        if (c.sw == null) return;
+        if (c.sw.isChecked() != c.on) c.sw.setChecked(c.on);
+        String st;
+        if (c.addr == 0) {
+            st = "غير مربوط · " + c.hint;
+            c.status.setTextColor(COL_DIM);
+        } else {
+            long cur = NativeEngineBridge.nativeTrainerRead(c.addr);
+            String val = cur == NativeEngineBridge.TRAINER_READ_FAILED ? "؟" : fmt(c.type, cur);
+            st = String.format(Locale.US, "%s · 0x%08X · القيمة %s", c.on ? "مفعّل" : "مربوط", c.addr, val);
+            c.status.setTextColor(c.on ? Color.rgb(110, 230, 140) : COL_TEXT);
+        }
+        c.status.setText(st);
+    }
+}
