@@ -69,7 +69,8 @@ public final class CrashReport {
             ver = ctx.getPackageManager().getPackageInfo(ctx.getPackageName(), 0).versionName;
         } catch (Exception ignored) { }
         String soc = (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) ? Build.SOC_MODEL : Build.HARDWARE;
-        return "Dmc.Hellgate " + ver + " | " + Build.MANUFACTURER + " " + Build.MODEL
+        return "Dmc.Hellgate " + ver + " | page " + android.system.Os.sysconf(android.system.OsConstants._SC_PAGESIZE)
+                + " | " + Build.MANUFACTURER + " " + Build.MODEL
                 + " | Android " + Build.VERSION.RELEASE + " | " + soc + "\n"
                 + new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(new Date()) + "\n\n";
     }
@@ -145,6 +146,8 @@ public final class CrashReport {
             }
             StringBuilder sb = new StringBuilder();
             sb.append("Android exit reason: ").append(name).append('\n');
+            sb.append("Page size: ").append(android.system.Os.sysconf(android.system.OsConstants._SC_PAGESIZE))
+              .append(" | ").append(Build.MODEL).append(" | Android ").append(Build.VERSION.RELEASE).append('\n');
             sb.append("Status: ").append(e.getStatus())
               .append(" | PSS ").append(e.getPss() / 1024).append(" MB")
               .append(" | RSS ").append(e.getRss() / 1024).append(" MB").append('\n');
@@ -163,7 +166,12 @@ public final class CrashReport {
                 /* Android 12+: the tombstone (protobuf). Its text fields (signal, fault
                  * address, library and function names of the backtrace) are enough. */
                 try (InputStream in = e.getTraceInputStream()) {
-                    if (in != null) sb.append("\n--- tombstone ---\n").append(tombstoneStrings(in, 140));
+                    if (in != null) {
+                        byte[] raw = readAll(in);
+                        sb.append("\n--- crash ---\n").append(TombstoneDecoder.decode(raw, 60));
+                        sb.append("\n--- other text ---\n")
+                          .append(tombstoneStrings(new java.io.ByteArrayInputStream(raw), 40));
+                    }
                 }
             }
             String log = ownLogTail(120);
@@ -172,6 +180,14 @@ public final class CrashReport {
         } catch (Throwable t) {
             return null;
         }
+    }
+
+    private static byte[] readAll(InputStream in) throws java.io.IOException {
+        java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream();
+        byte[] buf = new byte[16384];
+        int n;
+        while ((n = in.read(buf)) > 0 && bos.size() < 8 * 1024 * 1024) bos.write(buf, 0, n);
+        return bos.toByteArray();
     }
 
     /** Printable text runs from a protobuf tombstone, in order, without repeats. */
