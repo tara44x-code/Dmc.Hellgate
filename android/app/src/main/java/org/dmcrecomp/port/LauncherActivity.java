@@ -45,6 +45,8 @@ import android.widget.ArrayAdapter;
 import android.widget.Button;
 import android.widget.CheckBox;
 import android.widget.FrameLayout;
+import android.widget.LinearLayout;
+import android.view.Gravity;
 import android.widget.ImageView;
 import android.widget.ProgressBar;
 import android.widget.SeekBar;
@@ -97,6 +99,8 @@ public class LauncherActivity extends Activity
     private static final String KEY_UPD_LAST    = "update_check_ms";
     private static final String KEY_HUD_STYLE   = "hud_style";
     private static final String KEY_HIDE_PAD    = "hide_with_controller";
+    private static final String KEY_ADPF        = "adpf_hints";
+    private static final String KEY_HIGH_HZ     = "high_refresh";
     private static final int REQ_BACKUP_SAVES   = 2101;
     private static final int REQ_RESTORE_SAVES  = 2102;
     private static final int    CAM_SENS_MIN_X10 = 3;
@@ -115,7 +119,7 @@ public class LauncherActivity extends Activity
             ConfigGenerator.PRESET_BALANCED_900P,
             ConfigGenerator.PRESET_HIGH_1080P
     };
-    private static final int[] FPS_CAP_VALUES = new int[] { 60, 30, 0 };
+    private static final int[] FPS_CAP_VALUES = new int[] { 60, 30, 0, 90, 120 };
 
     private final NativeEngineBridge engineBridge = new NativeEngineBridge();
     private final GamepadInputMapper gamepadMapper = new GamepadInputMapper();
@@ -167,6 +171,9 @@ public class LauncherActivity extends Activity
                     }
                 }
                 txtFpsCounter.setText(text);
+                if (perfHints != null && chkAdpf != null && chkAdpf.isChecked() && fps >= 0.5) {
+                    perfHints.tick((long) (1_000_000_000.0 / fps));
+                }
                 if (movie) {
                     txtFpsCounter.setTextColor(Color.parseColor("#CBD5E1"));
                 } else if (fps >= 50.0) {
@@ -229,8 +236,17 @@ public class LauncherActivity extends Activity
     private SeekBar seekHudSize, seekHudOpacity;
     private TextView txtHudSizeValue, txtHudOpacityValue, txtUpdateStatus, txtSavesStatus;
     private View btnScreenshotFab;
+    private TextView btnSlowFab;
+    private CheckBox chkSlowButton;
+    private LinearLayout hudEditBar;
+    private static final String KEY_HUD_CUSTOM = "hud_custom_layout";
+    private static final String KEY_SLOW_FAB = "slow_fab";
     private boolean hotWarned = false;
     private CheckBox chkHideWithController;
+    private CheckBox chkAdpf, chkHighRefresh;
+    private PerfHints perfHints;
+    private Spinner spnResolution, spnShadows, spnTextures, spnAniso, spnPostFx, spnCloth;
+    private static final int[] RES_HEIGHTS = { 0, 540, 630, 720, 810, 900, 1008, 1080 };
     private int hudStyle = 0;
     private boolean l3Down = false, r3Down = false;
 
@@ -259,6 +275,7 @@ public class LauncherActivity extends Activity
     @Override
     @SuppressWarnings("deprecation")
     public void onBackPressed() {
+        if (closeHudEditor(false)) return;
         if (gameplayActive || launchBusy) {
             confirmExitGame();
             return;
@@ -570,7 +587,7 @@ public class LauncherActivity extends Activity
         ArrayAdapter<String> fpsAdapter = new ArrayAdapter<>(
                 this,
                 android.R.layout.simple_spinner_dropdown_item,
-                new String[] { "60 FPS (Recommended)", "30 FPS (Battery)", "Uncapped" });
+                new String[] { "60 FPS (Recommended)", "30 FPS (Battery)", "Uncapped", "90 FPS", "120 FPS" });
         spnFpsCap.setAdapter(fpsAdapter);
 
         spnVulkanDriver.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
@@ -702,7 +719,7 @@ public class LauncherActivity extends Activity
     private void updateViewportLabel() {
         if (txtViewportInfo == null) return;
         int preset = selectedGraphicsPreset();
-        int[] render = ConfigGenerator.computeRenderSize(preset, panelWidth, panelHeight);
+        int[] render = effectiveRenderSize(preset);
         String base = (render[0] == panelWidth && render[1] == panelHeight)
                 ? getString(R.string.viewport_fmt, panelWidth, panelHeight)
                 : String.format(Locale.US, "Render: %d × %d → Panel: %d × %d",
@@ -712,8 +729,17 @@ public class LauncherActivity extends Activity
                 : base);
     }
 
+    /** Render size from the preset, or from Advanced Graphics → Render resolution when set. */
+    private int[] effectiveRenderSize(int preset) {
+        int customH = (spnResolution != null) ? customRenderHeight() : 0;
+        if (customH > 0) {
+            return new int[] { Math.max(customH, Math.round(panelWidth * (customH / (float) panelHeight))) & ~1, customH };
+        }
+        return ConfigGenerator.computeRenderSize(preset, panelWidth, panelHeight);
+    }
+
     private void applyPresetSurfaceSize(int preset) {
-        int[] render = ConfigGenerator.computeRenderSize(preset, panelWidth, panelHeight);
+        int[] render = effectiveRenderSize(preset);
         if (vulkanSurfaceView != null && surfaceReady) {
             vulkanSurfaceView.getHolder().setFixedSize(render[0], render[1]);
         }
@@ -1234,6 +1260,8 @@ public class LauncherActivity extends Activity
         if (btnTrainerFab != null) btnTrainerFab.setVisibility(View.GONE);
         if (btnScreenshotFab != null) btnScreenshotFab.setVisibility(View.GONE);
         TrainerPanel.forgetSession();
+        if (perfHints != null) perfHints.close();
+        applyRefreshRate(-1);
         if (themeVideo != null) themeVideo.resumePlayback();
     }
 
@@ -1252,7 +1280,22 @@ public class LauncherActivity extends Activity
         /* Match Android SurfaceHolder fixed buffer resolution to the selected preset
          * so DXVK Vulkan swapchain == D3D9 backbuffer (1:1 m_fsCopy) and Android's
          * hardware display compositor (MDP/SurfaceFlinger) scales fullscreen at 0 GPU cost. */
+        /* Custom render resolution: the engine sizes its backbuffer from (preset, panel) and
+         * caps the height at the preset target, so High (1080) + a panel scaled to the chosen
+         * height gives exactly that resolution, while the quality settings still follow the
+         * preset chosen above (written by ConfigGenerator + overrides). */
+        int enginePreset = preset, launchW = panelWidth, launchH = panelHeight;
+        int customH = customRenderHeight();
+        if (customH > 0) {
+            int[] cr = effectiveRenderSize(preset);
+            enginePreset = ConfigGenerator.PRESET_HIGH_1080P;
+            launchW = cr[0];
+            launchH = cr[1];
+        }
+        buildGraphicsOverrides(customH > 0 ? launchW : 0, customH);
         applyPresetSurfaceSize(preset);
+        if (perfHints != null) perfHints.setTargetFps(fpsCap);
+        applyRefreshRate(chkHighRefresh != null && chkHighRefresh.isChecked() ? fpsCap : -1);
 
         try {
             ConfigGenerator.writeMobileConfigs(
@@ -1273,12 +1316,12 @@ public class LauncherActivity extends Activity
                 engineBridge,
                 selectedGameDir,
                 getFilesDir().getAbsolutePath(),
-                preset,
+                enginePreset,
                 fpsCap,
                 skipMovies,
                 toggleStance,
-                panelWidth,
-                panelHeight,
+                launchW,
+                launchH,
                 activeDriver.mode,
                 activeDriver.driverDir,
                 activeDriver.libraryName);
@@ -1515,6 +1558,24 @@ public class LauncherActivity extends Activity
         btnScreenshotFab = findViewById(R.id.btnScreenshotFab);
         btnScreenshotFab.setOnClickListener(v -> takeScreenshot());
 
+        /* ---- per-button layout editor + slow-motion quick button ---- */
+        touchGamepadOverlay.setLayoutString(sp.getString(KEY_HUD_CUSTOM, ""));
+        findViewById(R.id.btnEditHud).setOnClickListener(v -> openHudEditor());
+        chkSlowButton = findViewById(R.id.chkSlowButton);
+        chkSlowButton.setChecked(sp.getBoolean(KEY_SLOW_FAB, false));
+        chkSlowButton.setOnCheckedChangeListener((b, on) -> {
+            sp.edit().putBoolean(KEY_SLOW_FAB, on).apply();
+            if (gameplayActive) refreshInGameExtras();
+        });
+        btnSlowFab = findViewById(R.id.btnSlowFab);
+        btnSlowFab.setOnClickListener(v -> {
+            boolean on = !TrainerPanel.isSlowMo();
+            TrainerPanel.setSlowMo(on);
+            updateSlowFab();
+            Toast.makeText(this, on ? R.string.slow_on : R.string.slow_off, Toast.LENGTH_SHORT).show();
+        });
+        updateSlowFab();
+
         chkHideWithController = findViewById(R.id.chkHideWithController);
         chkHideWithController.setChecked(sp.getBoolean(KEY_HIDE_PAD, true));
         chkHideWithController.setOnCheckedChangeListener((b, on) -> {
@@ -1545,6 +1606,28 @@ public class LauncherActivity extends Activity
         chkAutoThermal.setChecked(sp.getBoolean(KEY_AUTO_THERM, true));
         chkPerfDetails.setOnCheckedChangeListener((b, on) -> sp.edit().putBoolean(KEY_PERF_DETAIL, on).apply());
         chkAutoThermal.setOnCheckedChangeListener((b, on) -> sp.edit().putBoolean(KEY_AUTO_THERM, on).apply());
+
+        perfHints = new PerfHints(this);
+        chkAdpf = findViewById(R.id.chkAdpf);
+        chkHighRefresh = findViewById(R.id.chkHighRefresh);
+        chkAdpf.setChecked(sp.getBoolean(KEY_ADPF, true) && perfHints.available());
+        chkAdpf.setEnabled(perfHints.available());
+        chkHighRefresh.setChecked(sp.getBoolean(KEY_HIGH_HZ, true));
+        chkAdpf.setOnCheckedChangeListener((b, on) -> {
+            sp.edit().putBoolean(KEY_ADPF, on).apply();
+            if (!on && perfHints != null) perfHints.close();
+        });
+        chkHighRefresh.setOnCheckedChangeListener((b, on) -> sp.edit().putBoolean(KEY_HIGH_HZ, on).apply());
+
+        /* ---- advanced graphics ---- */
+        spnResolution = setupPrefSpinner(R.id.spnResolution, "gfx_res",
+                new String[] { "Auto", "540p", "630p", "720p", "810p", "900p", "1008p", "1080p" });
+        spnShadows = setupPrefSpinner(R.id.spnShadows, "gfx_shadows", new String[] { "Auto", "Off", "Low", "Medium", "High" });
+        spnTextures = setupPrefSpinner(R.id.spnTextures, "gfx_textures", new String[] { "Auto", "Low", "Medium", "High" });
+        spnAniso = setupPrefSpinner(R.id.spnAniso, "gfx_aniso", new String[] { "Auto", "Off", "2x", "4x", "8x", "16x" });
+        spnPostFx = setupPrefSpinner(R.id.spnPostFx, "gfx_postfx",
+                new String[] { "Auto", "All on", "No motion blur", "All off" });
+        spnCloth = setupPrefSpinner(R.id.spnCloth, "gfx_cloth", new String[] { "Auto", "On", "Off" });
 
         /* ---- language ---- */
         final String[] langCodes = { "system", "en", "ar" };
@@ -1617,7 +1700,207 @@ public class LauncherActivity extends Activity
             btnScreenshotFab.setVisibility(!clean && !trainerOpen && chkScreenshotButton.isChecked()
                     ? View.VISIBLE : View.GONE);
         }
+        if (btnSlowFab != null) {
+            btnSlowFab.setVisibility(!clean && !trainerOpen && NativeEngineBridge.TRAINER_AVAILABLE
+                    && chkSlowButton != null && chkSlowButton.isChecked() ? View.VISIBLE : View.GONE);
+            updateSlowFab();
+        }
         if (txtFpsCounter != null) txtFpsCounter.setVisibility(clean ? View.GONE : View.VISIBLE);
+    }
+
+    private void updateSlowFab() {
+        if (btnSlowFab == null) return;
+        btnSlowFab.setAlpha(TrainerPanel.isSlowMo() ? 1f : 0.6f);
+        btnSlowFab.setText(TrainerPanel.isSlowMo() ? "🐢" : "🐇");
+    }
+
+    /* ------------------------------------------------------------ HUD layout editor */
+
+    private void openHudEditor() {
+        if (gameplayActive || touchGamepadOverlay == null) return;
+        touchGamepadOverlay.setVisibility(View.VISIBLE);
+        touchGamepadOverlay.bringToFront();
+        applyHudLayout();
+        FrameLayout root = (FrameLayout) touchGamepadOverlay.getParent();
+        final float d = getResources().getDisplayMetrics().density;
+        hudEditBar = new LinearLayout(this);
+        hudEditBar.setOrientation(LinearLayout.HORIZONTAL);
+        hudEditBar.setGravity(Gravity.CENTER_VERTICAL);
+        hudEditBar.setPadding((int) (10 * d), (int) (6 * d), (int) (10 * d), (int) (6 * d));
+        hudEditBar.setBackgroundResource(R.drawable.bg_glass_panel);
+        final TextView hint = new TextView(this);
+        hint.setText(R.string.hud_edit_hint);
+        hint.setTextColor(0xFFE8E0F0);
+        hint.setTextSize(12);
+        hint.setMaxWidth((int) (260 * d));
+        hudEditBar.addView(hint);
+        final Button bigger = editBarButton(R.string.hud_edit_bigger, d);
+        final Button smaller = editBarButton(R.string.hud_edit_smaller, d);
+        Button reset = editBarButton(R.string.hud_edit_reset, d);
+        Button save = editBarButton(R.string.hud_edit_save, d);
+        bigger.setOnClickListener(v -> touchGamepadOverlay.scaleSelected(1.1f));
+        smaller.setOnClickListener(v -> touchGamepadOverlay.scaleSelected(1f / 1.1f));
+        reset.setOnClickListener(v -> touchGamepadOverlay.resetLayout());
+        save.setOnClickListener(v -> closeHudEditor(true));
+        hudEditBar.addView(bigger);
+        hudEditBar.addView(smaller);
+        hudEditBar.addView(reset);
+        hudEditBar.addView(save);
+        bigger.setEnabled(false);
+        smaller.setEnabled(false);
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+        lp.topMargin = (int) (12 * d);
+        root.addView(hudEditBar, lp);
+        touchGamepadOverlay.setEditMode(true, () -> {
+            boolean s = touchGamepadOverlay.hasEditSelection();
+            bigger.setEnabled(s);
+            smaller.setEnabled(s);
+        });
+        if (sfx != null) sfx.click();
+    }
+
+    private Button editBarButton(int text, float d) {
+        Button b = new Button(this);
+        b.setText(text);
+        b.setAllCaps(false);
+        b.setTextColor(0xFFFFFFFF);
+        b.setTextSize(13);
+        b.setBackgroundResource(R.drawable.bg_neon_button);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, (int) (40 * d));
+        lp.leftMargin = (int) (8 * d);
+        b.setMinWidth((int) (72 * d));
+        b.setLayoutParams(lp);
+        return b;
+    }
+
+    /** Returns true if the editor was open (so Back closes it instead of the launcher). */
+    private boolean closeHudEditor(boolean save) {
+        if (touchGamepadOverlay == null || !touchGamepadOverlay.isEditMode()) return false;
+        touchGamepadOverlay.setEditMode(false, null);
+        if (save) {
+            hgPrefs().edit().putString(KEY_HUD_CUSTOM, touchGamepadOverlay.getLayoutString()).apply();
+            Toast.makeText(this, R.string.hud_edit_saved, Toast.LENGTH_SHORT).show();
+        } else {
+            touchGamepadOverlay.setLayoutString(hgPrefs().getString(KEY_HUD_CUSTOM, ""));
+        }
+        if (hudEditBar != null) {
+            ((ViewGroup) hudEditBar.getParent()).removeView(hudEditBar);
+            hudEditBar = null;
+        }
+        if (!gameplayActive) touchGamepadOverlay.setVisibility(View.GONE);
+        return true;
+    }
+
+    private Spinner setupPrefSpinner(int id, final String key, String[] items) {
+        final Spinner sp = findViewById(id);
+        sp.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, items));
+        int saved = Math.max(0, Math.min(items.length - 1, hgPrefs().getInt(key, 0)));
+        sp.setSelection(saved, false);
+        sp.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            @Override
+            public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
+                hgPrefs().edit().putInt(key, position).apply();
+                updateViewportLabel();
+            }
+            @Override public void onNothingSelected(AdapterView<?> parent) { }
+        });
+        return sp;
+    }
+
+    private static int sel(Spinner s) { return s == null ? 0 : s.getSelectedItemPosition(); }
+
+    /** Render height chosen in Advanced Graphics (0 = from preset), clamped to the panel. */
+    private int customRenderHeight() {
+        int i = sel(spnResolution);
+        if (i <= 0 || i >= RES_HEIGHTS.length) return 0;
+        return Math.min(RES_HEIGHTS[i], Math.max(360, panelHeight));
+    }
+
+    /** Fills ConfigGenerator's override maps from the Advanced Graphics spinners. */
+    private void buildGraphicsOverrides(int renderW, int renderH) {
+        java.util.Map<String, String> sys = ConfigGenerator.sExtraSystem;
+        java.util.Map<String, String> eng = ConfigGenerator.sExtraEngine;
+        sys.clear();
+        eng.clear();
+        if (renderH > 0) {
+            sys.put("ResX", String.valueOf(renderW));
+            sys.put("ResY", String.valueOf(renderH));
+        }
+        switch (sel(spnShadows)) {
+            case 1:
+                for (String k : new String[] { "DynamicShadows", "LightEnvironmentShadows",
+                        "bAllowWholeSceneDominantShadows", "bEnableForegroundShadowsOnWorld" }) sys.put(k, "False");
+                break;
+            case 2: case 3: case 4: {
+                int res = sel(spnShadows) == 2 ? 256 : sel(spnShadows) == 3 ? 512 : 1024;
+                for (String k : new String[] { "DynamicShadows", "LightEnvironmentShadows",
+                        "bAllowWholeSceneDominantShadows", "bEnableForegroundShadowsOnWorld" }) sys.put(k, "True");
+                sys.put("MaxShadowResolution", String.valueOf(res));
+                sys.put("MaxWholeSceneDominantShadowResolution", String.valueOf(res == 1024 ? 1344 : res));
+                sys.put("bEnableHighResolutionShadows", res == 1024 ? "True" : "False");
+                break;
+            }
+            default: break;
+        }
+        int tex = sel(spnTextures);
+        if (tex > 0) {
+            int lod = tex == 1 ? 512 : tex == 2 ? 1024 : 2048;
+            int bias = tex == 1 ? 2 : tex == 2 ? 1 : 0;
+            sys.put("bEnableHighResolutionTextures", tex == 3 ? "True" : "False");
+            for (String g : new String[] { "World", "WorldNormalMap", "WorldSpecular", "Character",
+                    "CharacterNormalMap", "Weapon", "WeaponNormalMap" }) {
+                sys.put("TEXTUREGROUP_" + g, ConfigGenerator.texGroup(lod, bias, "aniso", null));
+            }
+        }
+        int an = sel(spnAniso);
+        if (an > 0) sys.put("MaxAnisotropy", String.valueOf(new int[] { 0, 1, 2, 4, 8, 16 }[an]));
+        int fx = sel(spnPostFx);
+        if (fx > 0) {
+            boolean on = fx != 3;
+            for (String k : new String[] { "Bloom", "DepthOfField", "Distortion", "FilteredDistortion",
+                    "bAllowLightShafts", "LensFlares", "AllowRadialBlur", "AllowSubsurfaceScattering",
+                    "AllowImageReflections", "DynamicDecals" }) sys.put(k, on ? "True" : "False");
+            boolean blur = fx == 1;
+            sys.put("MotionBlur", blur ? "True" : "False");
+            sys.put("MotionBlurPause", blur ? "True" : "False");
+            sys.put("MotionBlurSkinning", blur ? "2" : "0");
+            sys.put("DropParticleDistortion", on ? "False" : "True");
+        }
+        int cl = sel(spnCloth);
+        if (cl > 0) eng.put("bEnableApexClothing", cl == 1 ? "True" : "False");
+    }
+
+    /**
+     * Picks the display mode for the game: the lowest refresh rate that still covers the frame
+     * cap (60 cap -> 60 Hz, 90 -> 90/120 Hz, uncapped -> highest). -1 restores the system choice.
+     */
+    @SuppressWarnings("deprecation")
+    private void applyRefreshRate(int fpsCap) {
+        try {
+            WindowManager.LayoutParams lp = getWindow().getAttributes();
+            if (fpsCap < 0) {
+                lp.preferredDisplayModeId = 0;
+                getWindow().setAttributes(lp);
+                return;
+            }
+            android.view.Display d = getWindowManager().getDefaultDisplay();
+            android.view.Display.Mode cur = d.getMode();
+            float want = fpsCap == 0 ? 1000f : Math.max(60f, fpsCap);
+            android.view.Display.Mode best = null, highest = null;
+            for (android.view.Display.Mode m : d.getSupportedModes()) {
+                if (m.getPhysicalWidth() != cur.getPhysicalWidth() || m.getPhysicalHeight() != cur.getPhysicalHeight()) continue;
+                if (highest == null || m.getRefreshRate() > highest.getRefreshRate()) highest = m;
+                if (m.getRefreshRate() + 0.5f >= want && (best == null || m.getRefreshRate() < best.getRefreshRate())) best = m;
+            }
+            if (best == null) best = highest;
+            if (best != null) {
+                lp.preferredDisplayModeId = best.getModeId();
+                getWindow().setAttributes(lp);
+            }
+        } catch (Exception ignored) { }
     }
 
     private void updateHudLabels() {

@@ -360,6 +360,18 @@ public class TrainerPanel extends FrameLayout {
     /* Kept static so they survive closing the panel; the native rules keep running. */
     private static boolean smartGod = false, smartSlow = false;
 
+    public static boolean isSlowMo() { return smartSlow; }
+
+    /** Used by the in-game 🐢 button; same effect as the switch in the panel. */
+    public static void setSlowMo(boolean on) {
+        smartSlow = on;
+        NativeEngineBridge.nativeUe3SetRule(1, on, NativeEngineBridge.UE3_WORLD, "TimeDilation", null, 0.5f);
+        if (!on) {
+            new Thread(() -> NativeEngineBridge.nativeUe3WriteOnce(NativeEngineBridge.UE3_WORLD, "TimeDilation", 1.0f),
+                    "HellgateSlowOff").start();
+        }
+    }
+
     private void buildSmartSection(LinearLayout box) {
         LinearLayout sec = new LinearLayout(getContext());
         sec.setOrientation(LinearLayout.VERTICAL);
@@ -378,13 +390,7 @@ public class TrainerPanel extends FrameLayout {
             smartGod = on;
             NativeEngineBridge.nativeUe3SetRule(0, on, NativeEngineBridge.UE3_PAWN, "Health", "HealthMax", 0f);
         }));
-        sec.addView(smartSwitch("إبطاء اللعب (نص السرعة)", smartSlow, on -> {
-            smartSlow = on;
-            NativeEngineBridge.nativeUe3SetRule(1, on, NativeEngineBridge.UE3_WORLD, "TimeDilation", null, 0.5f);
-            if (!on) {
-                worker.execute(() -> NativeEngineBridge.nativeUe3WriteOnce(NativeEngineBridge.UE3_WORLD, "TimeDilation", 1.0f));
-            }
-        }));
+        sec.addView(smartSwitch("إبطاء اللعب (نص السرعة)", smartSlow, TrainerPanel::setSlowMo));
 
         Button diag = button("🧪 فحص المحرك", COL_VIOLET);
         diag.setOnClickListener(new OnClickListener() {

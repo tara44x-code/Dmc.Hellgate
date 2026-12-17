@@ -662,6 +662,14 @@ public class TouchGamepadOverlayView extends View {
         stickRadius = u * 1.42f;
         stickBaseX  = u * 2.10f;
         stickBaseY  = h - u * 2.12f;
+        {   /* Dmc.Hellgate layout editor: id 0 = move stick */
+            float[] cu = customLayout.get(0);
+            if (cu != null) {
+                stickBaseX += cu[0] * w;
+                stickBaseY += cu[1] * h;
+                stickRadius *= cu[2];
+            }
+        }
         stickKnobX  = stickBaseX;
         stickKnobY  = stickBaseY;
         stickBaseGrad = new RadialGradient(
@@ -748,6 +756,12 @@ public class TouchGamepadOverlayView extends View {
     private void placeCircle(int id, float cx, float cy, float r) {
         TouchCtrl c = findById(id);
         if (c == null) return;
+        float[] cu = customLayout.get(id);
+        if (cu != null) {
+            cx += cu[0] * getWidth();
+            cy += cu[1] * getHeight();
+            r *= cu[2];
+        }
         c.cx = cx;
         c.cy = cy;
         c.r = r;
@@ -774,6 +788,14 @@ public class TouchGamepadOverlayView extends View {
                            float startDeg, float sweepDeg) {
         TouchCtrl c = findById(id);
         if (c == null) return;
+        float[] cu = customLayout.get(id);
+        if (cu != null) {
+            ox += cu[0] * getWidth();
+            oy += cu[1] * getHeight();
+            float mid = (innerR + outerR) * 0.5f, half = (outerR - innerR) * 0.5f * cu[2];
+            innerR = mid - half;
+            outerR = mid + half;
+        }
         c.arcOriginX = ox;
         c.arcOriginY = oy;
         c.innerR = innerR;
@@ -827,6 +849,7 @@ public class TouchGamepadOverlayView extends View {
     protected void onDraw(Canvas canvas) {
         super.onDraw(canvas);
         if (stickRadius <= 1.0f) return;
+        if (editMode) canvas.drawColor(Color.argb(170, 6, 2, 10));
 
         long now = SystemClock.uptimeMillis();
         int liveStance = computeEffectiveStance(now);
@@ -1347,6 +1370,7 @@ public class TouchGamepadOverlayView extends View {
 
     @Override
     public boolean onTouchEvent(MotionEvent event) {
+        if (editMode) return onEditTouch(event);
         int action = event.getActionMasked();
         int idx    = event.getActionIndex();
         int pid    = event.getPointerId(idx);
@@ -1738,5 +1762,123 @@ public class TouchGamepadOverlayView extends View {
         if (v > 32767) return 32767;
         if (v < -32768) return -32768;
         return v;
+    }
+
+    /* =========================================================================
+     * Dmc.Hellgate layout editor: drag any control, resize the selected one.
+     * Offsets are fractions of the view size, so a layout survives other resolutions.
+     * ========================================================================= */
+    private final Map<Integer, float[]> customLayout = new HashMap<>();
+    private boolean editMode = false;
+    private int editSel = -1;
+    private float editLastX, editLastY;
+    private Runnable editSelectionListener;
+
+    public void setEditMode(boolean on, Runnable onSelectionChanged) {
+        editMode = on;
+        editSelectionListener = onSelectionChanged;
+        editSel = -1;
+        if (on) resetAllInputs();
+        invalidate();
+    }
+
+    public boolean isEditMode() { return editMode; }
+    public boolean hasEditSelection() { return editSel >= 0; }
+
+    public void scaleSelected(float factor) {
+        if (editSel < 0) return;
+        float[] cu = customLayout.get(editSel);
+        if (cu == null) { cu = new float[] { 0f, 0f, 1f }; customLayout.put(editSel, cu); }
+        cu[2] = Math.max(0.5f, Math.min(2.0f, cu[2] * factor));
+        relayout();
+    }
+
+    public void resetLayout() {
+        customLayout.clear();
+        editSel = -1;
+        relayout();
+    }
+
+    /** "id:dx,dy,scale;..." */
+    public String getLayoutString() {
+        StringBuilder sb = new StringBuilder();
+        for (Map.Entry<Integer, float[]> e : customLayout.entrySet()) {
+            float[] v = e.getValue();
+            if (sb.length() > 0) sb.append(';');
+            sb.append(e.getKey()).append(':').append(v[0]).append(',').append(v[1]).append(',').append(v[2]);
+        }
+        return sb.toString();
+    }
+
+    public void setLayoutString(String s) {
+        customLayout.clear();
+        if (s != null && !s.isEmpty()) {
+            for (String part : s.split(";")) {
+                try {
+                    String[] kv = part.split(":");
+                    String[] v = kv[1].split(",");
+                    customLayout.put(Integer.parseInt(kv[0]),
+                            new float[] { Float.parseFloat(v[0]), Float.parseFloat(v[1]), Float.parseFloat(v[2]) });
+                } catch (Exception ignored) { }
+            }
+        }
+        relayout();
+    }
+
+    private void relayout() {
+        if (getWidth() > 0 && getHeight() > 0) onSizeChanged(getWidth(), getHeight(), getWidth(), getHeight());
+        invalidate();
+    }
+
+    private boolean onEditTouch(MotionEvent e) {
+        float x = e.getX(), y = e.getY();
+        switch (e.getActionMasked()) {
+            case MotionEvent.ACTION_DOWN: {
+                float dx = x - stickBaseX, dy = y - stickBaseY;
+                if (dx * dx + dy * dy <= stickRadius * stickRadius) {
+                    editSel = 0;
+                } else {
+                    TouchCtrl hit = findControlAt(x, y);
+                    editSel = (hit != null && hit.id != ID_MODE_CHIP) ? hit.id : -1;
+                }
+                editLastX = x;
+                editLastY = y;
+                if (editSelectionListener != null) editSelectionListener.run();
+                invalidate();
+                return true;
+            }
+            case MotionEvent.ACTION_MOVE: {
+                if (editSel < 0 || getWidth() <= 0 || getHeight() <= 0) return true;
+                float[] cu = customLayout.get(editSel);
+                if (cu == null) { cu = new float[] { 0f, 0f, 1f }; customLayout.put(editSel, cu); }
+                cu[0] += (x - editLastX) / getWidth();
+                cu[1] += (y - editLastY) / getHeight();
+                editLastX = x;
+                editLastY = y;
+                relayout();
+                return true;
+            }
+            default:
+                return true;
+        }
+    }
+
+    @Override
+    protected void dispatchDraw(Canvas canvas) {
+        super.dispatchDraw(canvas);
+        if (!editMode || editSel < 0) return;
+        float cx, cy, r;
+        if (editSel == 0) { cx = stickBaseX; cy = stickBaseY; r = stickRadius; }
+        else {
+            TouchCtrl c = findById(editSel);
+            if (c == null) return;
+            cx = c.cx; cy = c.cy; r = c.r;
+        }
+        Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeWidth(3f * dp);
+        p.setColor(Color.rgb(255, 214, 64));
+        p.setPathEffect(new android.graphics.DashPathEffect(new float[] { 10f * dp, 6f * dp }, 0));
+        canvas.drawCircle(cx, cy, r + 6f * dp, p);
     }
 }

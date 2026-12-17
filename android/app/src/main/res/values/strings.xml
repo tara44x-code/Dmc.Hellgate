@@ -119,4 +119,24 @@
     <string name="exit_game_msg">Unsaved progress since the last checkpoint will be lost.</string>
     <string name="exit_game_yes">Exit</string>
     <string name="exit_game_no">Keep playing</string>
+    <string name="chk_adpf">Performance hints for the game threads (ADPF, steadier FPS)</string>
+    <string name="chk_high_refresh">Match the screen refresh rate to the FPS cap (90/120 Hz)</string>
+    <string name="section_advanced_gfx">Advanced Graphics</string>
+    <string name="advanced_gfx_hint">"Auto" keeps what the preset above chooses. The rest override it.</string>
+    <string name="label_resolution">Render resolution</string>
+    <string name="label_shadows">Shadows</string>
+    <string name="label_textures">Texture quality</string>
+    <string name="label_aniso">Texture filtering (anisotropic)</string>
+    <string name="label_postfx">Post effects (bloom, motion blur, depth of field…)</string>
+    <string name="label_cloth">Cloth physics (APEX)</string>
+    <string name="btn_edit_hud">✥ Edit button positions</string>
+    <string name="chk_slow_button">Slow-motion button in game 🐢</string>
+    <string name="hud_edit_hint">Drag any button. Tap one, then make it bigger or smaller.</string>
+    <string name="hud_edit_bigger">Bigger</string>
+    <string name="hud_edit_smaller">Smaller</string>
+    <string name="hud_edit_reset">Reset</string>
+    <string name="hud_edit_save">Save</string>
+    <string name="hud_edit_saved">Button layout saved</string>
+    <string name="slow_on">Slow motion on</string>
+    <string name="slow_off">Normal speed</string>
 </resources>

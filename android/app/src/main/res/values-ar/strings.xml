@@ -91,4 +91,24 @@
     <string name="exit_game_msg">التقدم اللي بعد آخر حفظ راح يضيع.</string>
     <string name="exit_game_yes">خروج</string>
     <string name="exit_game_no">كمّل اللعب</string>
+    <string name="chk_adpf">تلميحات أداء لخيوط اللعبة (ADPF، فريمات أثبت)</string>
+    <string name="chk_high_refresh">خلي سرعة الشاشة تطابق حد الفريمات (90/120 هرتز)</string>
+    <string name="section_advanced_gfx">رسوميات متقدمة</string>
+    <string name="advanced_gfx_hint">«Auto» يخلي اختيار المستوى اللي فوق. الباقي يغيّره.</string>
+    <string name="label_resolution">دقة الرسم</string>
+    <string name="label_shadows">الظلال</string>
+    <string name="label_textures">جودة الصور (Textures)</string>
+    <string name="label_aniso">فلترة الصور (Anisotropic)</string>
+    <string name="label_postfx">التأثيرات (توهج، تشويش حركة، عمق المجال…)</string>
+    <string name="label_cloth">فيزياء القماش (APEX)</string>
+    <string name="btn_edit_hud">✥ تعديل أماكن الأزرار</string>
+    <string name="chk_slow_button">زر الإبطاء داخل اللعبة 🐢</string>
+    <string name="hud_edit_hint">اسحب أي زر لمكانه. دوس على زر وبعدها كبّره أو صغّره.</string>
+    <string name="hud_edit_bigger">أكبر</string>
+    <string name="hud_edit_smaller">أصغر</string>
+    <string name="hud_edit_reset">رجوع للأصل</string>
+    <string name="hud_edit_save">حفظ</string>
+    <string name="hud_edit_saved">انحفظت أماكن الأزرار</string>
+    <string name="slow_on">الإبطاء شغّال</string>
+    <string name="slow_off">السرعة طبيعية</string>
 </resources>

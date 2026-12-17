@@ -497,6 +497,26 @@
                                     android:textSize="13sp" />
 
                                 <CheckBox
+                                    android:id="@+id/chkAdpf"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:checked="true"
+                                    android:minHeight="44dp"
+                                    android:text="@string/chk_adpf"
+                                    android:textColor="@color/text_primary"
+                                    android:textSize="13sp" />
+
+                                <CheckBox
+                                    android:id="@+id/chkHighRefresh"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:checked="true"
+                                    android:minHeight="44dp"
+                                    android:text="@string/chk_high_refresh"
+                                    android:textColor="@color/text_primary"
+                                    android:textSize="13sp" />
+
+                                <CheckBox
                                     android:id="@+id/chkAutoThermal"
                                     android:layout_width="match_parent"
                                     android:layout_height="wrap_content"
@@ -512,6 +532,91 @@
                                     android:text="@string/auto_thermal_hint"
                                     android:textColor="@color/text_secondary"
                                     android:textSize="11sp" />
+                            </LinearLayout>
+
+
+                            <LinearLayout style="@style/LauncherSection">
+
+                                <TextView
+                                    style="@style/LauncherSectionTitle"
+                                    android:text="@string/section_advanced_gfx" />
+
+                                <TextView
+                                    style="@style/LauncherFieldLabel"
+                                    android:text="@string/advanced_gfx_hint" />
+
+                                <TextView
+                                    style="@style/LauncherFieldLabel"
+                                    android:layout_marginTop="10dp"
+                                    android:text="@string/label_resolution" />
+
+                                <Spinner
+                                    android:id="@+id/spnResolution"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="46dp"
+                                    android:background="@drawable/bg_neon_button"
+                                    android:popupBackground="@color/bg_panel" />
+
+                                <TextView
+                                    style="@style/LauncherFieldLabel"
+                                    android:layout_marginTop="10dp"
+                                    android:text="@string/label_shadows" />
+
+                                <Spinner
+                                    android:id="@+id/spnShadows"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="46dp"
+                                    android:background="@drawable/bg_neon_button"
+                                    android:popupBackground="@color/bg_panel" />
+
+                                <TextView
+                                    style="@style/LauncherFieldLabel"
+                                    android:layout_marginTop="10dp"
+                                    android:text="@string/label_textures" />
+
+                                <Spinner
+                                    android:id="@+id/spnTextures"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="46dp"
+                                    android:background="@drawable/bg_neon_button"
+                                    android:popupBackground="@color/bg_panel" />
+
+                                <TextView
+                                    style="@style/LauncherFieldLabel"
+                                    android:layout_marginTop="10dp"
+                                    android:text="@string/label_aniso" />
+
+                                <Spinner
+                                    android:id="@+id/spnAniso"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="46dp"
+                                    android:background="@drawable/bg_neon_button"
+                                    android:popupBackground="@color/bg_panel" />
+
+                                <TextView
+                                    style="@style/LauncherFieldLabel"
+                                    android:layout_marginTop="10dp"
+                                    android:text="@string/label_postfx" />
+
+                                <Spinner
+                                    android:id="@+id/spnPostFx"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="46dp"
+                                    android:background="@drawable/bg_neon_button"
+                                    android:popupBackground="@color/bg_panel" />
+
+                                <TextView
+                                    style="@style/LauncherFieldLabel"
+                                    android:layout_marginTop="10dp"
+                                    android:text="@string/label_cloth" />
+
+                                <Spinner
+                                    android:id="@+id/spnCloth"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="46dp"
+                                    android:background="@drawable/bg_neon_button"
+                                    android:popupBackground="@color/bg_panel" />
+
                             </LinearLayout>
 
                             <LinearLayout style="@style/LauncherSection">
@@ -783,6 +888,27 @@
                                     android:textColor="@color/text_primary"
                                     android:textSize="13sp" />
 
+                                <Button
+                                    android:id="@+id/btnEditHud"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="46dp"
+                                    android:layout_marginTop="6dp"
+                                    android:layout_marginBottom="6dp"
+                                    android:background="@drawable/bg_neon_button"
+                                    android:text="@string/btn_edit_hud"
+                                    android:textAllCaps="false"
+                                    android:textColor="@color/text_primary" />
+
+                                <CheckBox
+                                    android:id="@+id/chkSlowButton"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:checked="false"
+                                    android:minHeight="44dp"
+                                    android:text="@string/chk_slow_button"
+                                    android:textColor="@color/text_primary"
+                                    android:textSize="13sp" />
+
                                 <CheckBox
                                     android:id="@+id/chkScreenshotButton"
                                     android:layout_width="match_parent"
@@ -1045,6 +1171,19 @@
         android:background="@drawable/bg_trainer_fab"
         android:gravity="center"
         android:text="📷"
+        android:textSize="16sp"
+        android:visibility="gone" />
+
+    <TextView
+        android:id="@+id/btnSlowFab"
+        android:layout_width="40dp"
+        android:layout_height="40dp"
+        android:layout_gravity="top|end"
+        android:layout_marginTop="40dp"
+        android:layout_marginEnd="256dp"
+        android:background="@drawable/bg_trainer_fab"
+        android:gravity="center"
+        android:text="🐢"
         android:textSize="16sp"
         android:visibility="gone" />
 
