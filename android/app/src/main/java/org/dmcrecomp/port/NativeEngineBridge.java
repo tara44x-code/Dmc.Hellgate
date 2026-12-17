@@ -137,4 +137,16 @@ public class NativeEngineBridge {
     public static native boolean nativeTrainerLock(int slot, int addr, int type, int bits);
     public static native void nativeTrainerUnlock(int slot);
     public static native void nativeTrainerUnlockAll();
+    /** Low 16 bits: patched stack-size import slots; above: game threads given 64 MB stacks. */
+    public static native long nativeStackHookInfo();
+
+    public static String stackHookSummary() {
+        if (!TRAINER_AVAILABLE) return "stack hook: library missing";
+        try {
+            long v = nativeStackHookInfo();
+            return "stack hook: " + (v & 0xFFFF) + " slot(s) patched, " + (v >>> 16) + " thread(s) at 64 MB";
+        } catch (Throwable t) {
+            return "stack hook: unavailable";
+        }
+    }
 }

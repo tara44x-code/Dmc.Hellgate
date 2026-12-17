@@ -151,6 +151,9 @@ public final class CrashReport {
             sb.append("Time: ").append(new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US)
                     .format(new Date(e.getTimestamp()))).append('\n');
             if (e.getDescription() != null) sb.append("Description: ").append(e.getDescription()).append('\n');
+            String info = ctx.getSharedPreferences("dmc_recomp_launcher", Context.MODE_PRIVATE)
+                    .getString("last_session_info", null);
+            if (info != null) sb.append("Session: ").append(info).append('\n');
             if (r == ApplicationExitInfo.REASON_ANR) {
                 try (InputStream in = e.getTraceInputStream()) {
                     if (in != null) sb.append('\n').append(readStream(in, 80));

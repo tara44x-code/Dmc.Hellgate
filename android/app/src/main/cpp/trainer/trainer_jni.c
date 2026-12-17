@@ -9,12 +9,14 @@
 #define EXPORT __attribute__((visibility("default")))
 
 int hellgate_install_stack_hook(const char *engine_lib_suffix);
+unsigned hellgate_stack_raised_count(void);
+static int g_stack_patched = 0;
 
 /* Runs when Java loads libhellgate_trainer.so (right after libDmCRecomp.so, before the
  * engine starts any game thread). */
 EXPORT JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *reserved) {
     (void)vm; (void)reserved;
-    hellgate_install_stack_hook("/libDmCRecomp.so");
+    g_stack_patched = hellgate_install_stack_hook("/libDmCRecomp.so");
     return JNI_VERSION_1_6;
 }
 
@@ -83,4 +85,10 @@ EXPORT JNIEXPORT void JNICALL JNI_FN(nativeTrainerUnlock)(JNIEnv *env, jclass c,
 EXPORT JNIEXPORT void JNICALL JNI_FN(nativeTrainerUnlockAll)(JNIEnv *env, jclass c) {
     (void)env; (void)c;
     trainer_unlock_all();
+}
+
+/* Diagnostics: patched import slots (low 16 bits) and game threads that got the bigger stack. */
+EXPORT JNIEXPORT jlong JNICALL JNI_FN(nativeStackHookInfo)(JNIEnv *env, jclass c) {
+    (void)env; (void)c;
+    return ((jlong)hellgate_stack_raised_count() << 16) | (jlong)(g_stack_patched & 0xFFFF);
 }

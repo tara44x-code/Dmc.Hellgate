@@ -1256,6 +1256,9 @@ public class LauncherActivity extends Activity
                 }
                 applyHudLayout();
                 hotWarned = false;
+                /* remembered for the crash report of this session */
+                fpsHandler.postDelayed(() -> hgPrefs().edit()
+                        .putString("last_session_info", NativeEngineBridge.stackHookSummary()).apply(), 3000L);
                 startFpsOverlay();
                 txtEngineStatus.setText(message);
                 txtEngineStatus.setTextColor(getColor(R.color.status_ok));
