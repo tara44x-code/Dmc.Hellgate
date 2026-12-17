@@ -95,6 +95,8 @@ public class LauncherActivity extends Activity
     private static final String KEY_AUTO_THERM  = "auto_thermal";
     private static final String KEY_OVERHEATED  = "overheated_last_session";
     private static final String KEY_UPD_LAST    = "update_check_ms";
+    private static final String KEY_HUD_STYLE   = "hud_style";
+    private static final String KEY_HIDE_PAD    = "hide_with_controller";
     private static final int REQ_BACKUP_SAVES   = 2101;
     private static final int REQ_RESTORE_SAVES  = 2102;
     private static final int    CAM_SENS_MIN_X10 = 3;
@@ -145,6 +147,14 @@ public class LauncherActivity extends Activity
                 String text = (fps >= 0.5)
                         ? String.format(Locale.US, "%d FPS · %.1f ms", fpsRounded, 1000.0 / fps)
                         : "0 FPS";
+                boolean movie = false;
+                try {
+                    movie = (NativeEngineBridge.nativeGetUiContext() & NativeEngineBridge.UICTX_FULLSCREEN_MOVIE) != 0;
+                } catch (Throwable ignored) { }
+                if (movie) {
+                    /* Bink movies play at their own 30 fps: not a performance drop */
+                    text = String.format(Locale.US, "🎬 %d FPS", fpsRounded);
+                }
                 int thermal = currentThermalStatus();
                 if (chkPerfDetails != null && chkPerfDetails.isChecked()) {
                     text = text + batteryText() + (thermal >= PowerManager.THERMAL_STATUS_SEVERE ? " 🔥" : "");
@@ -157,7 +167,9 @@ public class LauncherActivity extends Activity
                     }
                 }
                 txtFpsCounter.setText(text);
-                if (fps >= 50.0) {
+                if (movie) {
+                    txtFpsCounter.setTextColor(Color.parseColor("#CBD5E1"));
+                } else if (fps >= 50.0) {
                     txtFpsCounter.setTextColor(Color.parseColor("#4ADE80"));
                 } else if (fps >= 30.0) {
                     txtFpsCounter.setTextColor(Color.parseColor("#FACC15"));
@@ -218,6 +230,9 @@ public class LauncherActivity extends Activity
     private TextView txtHudSizeValue, txtHudOpacityValue, txtUpdateStatus, txtSavesStatus;
     private View btnScreenshotFab;
     private boolean hotWarned = false;
+    private CheckBox chkHideWithController;
+    private int hudStyle = 0;
+    private boolean l3Down = false, r3Down = false;
 
     private String selectedGameDir;
     private boolean gameDirValid;
@@ -323,6 +338,21 @@ public class LauncherActivity extends Activity
 
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
+        int kc = event.getKeyCode();
+        /* Controller: L3 + R3 together toggles the trainer; B closes it. */
+        if (kc == KeyEvent.KEYCODE_BUTTON_THUMBL || kc == KeyEvent.KEYCODE_BUTTON_THUMBR) {
+            boolean down = event.getAction() == KeyEvent.ACTION_DOWN;
+            if (kc == KeyEvent.KEYCODE_BUTTON_THUMBL) l3Down = down; else r3Down = down;
+            if (down && l3Down && r3Down && event.getRepeatCount() == 0 && gameplayActive) {
+                if (trainerHost != null && trainerHost.getVisibility() == View.VISIBLE) closeTrainer();
+                else openTrainer();
+                return true;
+            }
+        }
+        if (kc == KeyEvent.KEYCODE_BUTTON_B && trainerHost != null && trainerHost.getVisibility() == View.VISIBLE) {
+            if (event.getAction() == KeyEvent.ACTION_UP) closeTrainer();
+            return true;
+        }
         if (event.getKeyCode() == KeyEvent.KEYCODE_BACK) {
             if (trainerHost != null && trainerHost.getVisibility() == View.VISIBLE) {
                 if (event.getAction() == KeyEvent.ACTION_UP) closeTrainer();
@@ -1247,14 +1277,8 @@ public class LauncherActivity extends Activity
                 if (themeVideo != null) themeVideo.pausePlayback();
                 touchGamepadOverlay.setVisibility(
                         gamepadMapper.isPhysicalConnected() ? View.GONE : View.VISIBLE);
-                if (btnTrainerFab != null) {
-                    btnTrainerFab.setVisibility(NativeEngineBridge.TRAINER_AVAILABLE
-                            && chkTrainerButton.isChecked() ? View.VISIBLE : View.GONE);
-                }
-                if (btnScreenshotFab != null) {
-                    btnScreenshotFab.setVisibility(chkScreenshotButton.isChecked() ? View.VISIBLE : View.GONE);
-                }
                 applyHudLayout();
+                fpsHandler.post(this::refreshInGameExtras);   /* after startFpsOverlay shows the pill */
                 hotWarned = false;
                 /* remembered for the crash report of this session */
                 fpsHandler.postDelayed(() -> hgPrefs().edit()
@@ -1310,6 +1334,7 @@ public class LauncherActivity extends Activity
             if (gameplayActive) {
                 touchGamepadOverlay.setVisibility(active ? View.GONE : View.VISIBLE);
                 updateFpsPillPosition();
+                refreshInGameExtras();
             }
         });
     }
@@ -1362,9 +1387,7 @@ public class LauncherActivity extends Activity
         chkTrainerButton = findViewById(R.id.chkTrainerButton);
         chkTrainerButton.setOnCheckedChangeListener((b, on) -> {
             if (!suppressGraphicsUiEvents) savePreferences();
-            if (gameplayActive && btnTrainerFab != null) {
-                btnTrainerFab.setVisibility(on && NativeEngineBridge.TRAINER_AVAILABLE ? View.VISIBLE : View.GONE);
-            }
+            if (gameplayActive) refreshInGameExtras();
         });
 
         txtTabletHint = findViewById(R.id.txtTabletHint);
@@ -1422,6 +1445,29 @@ public class LauncherActivity extends Activity
 
         btnScreenshotFab = findViewById(R.id.btnScreenshotFab);
         btnScreenshotFab.setOnClickListener(v -> takeScreenshot());
+
+        chkHideWithController = findViewById(R.id.chkHideWithController);
+        chkHideWithController.setChecked(sp.getBoolean(KEY_HIDE_PAD, true));
+        chkHideWithController.setOnCheckedChangeListener((b, on) -> {
+            sp.edit().putBoolean(KEY_HIDE_PAD, on).apply();
+            if (gameplayActive) refreshInGameExtras();
+        });
+        Spinner spnHudStyle = findViewById(R.id.spnHudStyle);
+        spnHudStyle.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item,
+                new String[] { "Original", "Neon", "Neon Hexagon", "Minimal" }));
+        hudStyle = Math.max(0, Math.min(3, sp.getInt(KEY_HUD_STYLE, 0)));
+        spnHudStyle.setSelection(hudStyle, false);
+        spnHudStyle.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            @Override
+            public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
+                if (position == hudStyle) return;
+                hudStyle = position;
+                sp.edit().putInt(KEY_HUD_STYLE, position).apply();
+                touchGamepadOverlay.setHudStyle(position);
+            }
+            @Override public void onNothingSelected(AdapterView<?> parent) { }
+        });
+        touchGamepadOverlay.setHudStyle(hudStyle);
 
         /* ---- performance overlay + thermal ---- */
         chkPerfDetails = findViewById(R.id.chkPerfDetails);
@@ -1486,6 +1532,23 @@ public class LauncherActivity extends Activity
         });
 
         applyThermalStepDown();
+    }
+
+    /** Trainer/screenshot buttons and FPS pill: hidden with a controller if the user wants a clean screen. */
+    private void refreshInGameExtras() {
+        if (!gameplayActive) return;
+        boolean trainerOpen = trainerHost != null && trainerHost.getVisibility() == View.VISIBLE;
+        boolean clean = chkHideWithController != null && chkHideWithController.isChecked()
+                && gamepadMapper.isPhysicalConnected();
+        if (btnTrainerFab != null) {
+            btnTrainerFab.setVisibility(!clean && !trainerOpen && NativeEngineBridge.TRAINER_AVAILABLE
+                    && chkTrainerButton.isChecked() ? View.VISIBLE : View.GONE);
+        }
+        if (btnScreenshotFab != null) {
+            btnScreenshotFab.setVisibility(!clean && !trainerOpen && chkScreenshotButton.isChecked()
+                    ? View.VISIBLE : View.GONE);
+        }
+        if (txtFpsCounter != null) txtFpsCounter.setVisibility(clean ? View.GONE : View.VISIBLE);
     }
 
     private void updateHudLabels() {
@@ -1748,12 +1811,7 @@ public class LauncherActivity extends Activity
         if (trainerHost == null || trainerHost.getVisibility() != View.VISIBLE) return;
         trainerHost.setVisibility(View.GONE);
         applyImmersiveFullscreen();   /* the number keyboard may have shown the system bars */
-        if (gameplayActive && chkTrainerButton.isChecked() && NativeEngineBridge.TRAINER_AVAILABLE) {
-            btnTrainerFab.setVisibility(View.VISIBLE);
-        }
-        if (gameplayActive && btnScreenshotFab != null && chkScreenshotButton.isChecked()) {
-            btnScreenshotFab.setVisibility(View.VISIBLE);
-        }
+        refreshInGameExtras();
     }
 
     @Override

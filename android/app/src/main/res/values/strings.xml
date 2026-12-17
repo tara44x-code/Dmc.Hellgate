@@ -113,4 +113,6 @@
     <string name="chk_screenshot_button">Show the 📷 screenshot button in game</string>
     <string name="screenshot_saved">Screenshot saved to Pictures/Dmc.Hellgate</string>
     <string name="screenshot_failed">Screenshot failed</string>
+    <string name="hud_style_label">Button style</string>
+    <string name="chk_hide_with_controller">Controller connected: hide everything on screen (open the trainer with L3 + R3)</string>
 </resources>

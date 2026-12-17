@@ -85,4 +85,6 @@
     <string name="chk_screenshot_button">أظهر زر لقطة الشاشة 📷 باللعب</string>
     <string name="screenshot_saved">انحفظت اللقطة بـ Pictures/Dmc.Hellgate</string>
     <string name="screenshot_failed">ما انحفظت اللقطة</string>
+    <string name="hud_style_label">شكل الأزرار</string>
+    <string name="chk_hide_with_controller">إذا ربطت يد تحكم: أخفي كل شي من الشاشة (المدرب يفتح بـ L3 + R3)</string>
 </resources>

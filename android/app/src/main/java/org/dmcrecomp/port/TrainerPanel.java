@@ -128,6 +128,73 @@ public class TrainerPanel extends FrameLayout {
         if (busy) return;   /* a scan holds the native lock; never block the UI thread on it */
         for (Cheat c : CHEATS) updateCheatRow(c);
         if (haveScan) showResults();
+        if (pendingCheat != null) txtStatus.setText(nextStepText());
+    }
+
+    /* ================================================================ auto-find */
+
+    /** Cheat being searched for by the guided "auto" flow, or null. */
+    private Cheat pendingCheat = null;
+
+    private boolean isFloatCheat(Cheat c) { return c.preferredType == NativeEngineBridge.TRAINER_TYPE_FLOAT; }
+
+    private String nextStepText() {
+        Cheat c = pendingCheat;
+        if (c == null) return "";
+        if (isFloatCheat(c)) {
+            return "🔍 «" + c.name + "»: ارجع للعبة، وخلي " + (c == CHEATS[0] ? "عدو يضربك" : "عداد Devil Trigger ينقص")
+                    + "، وبعدين افتح ⚡ واضغط «نقصت ▼». ولما ما يتغير شي اضغط «ما تغيّرت». كرر لحد ما ألكاه.";
+        }
+        return "🔍 «" + c.name + "»: اكتب العدد اللي تشوفه هسه واضغط «بحث جديد». بعدين غيّره باللعبة (اجمع أو اصرف)، "
+                + "اكتب العدد الجديد واضغط «= القيمة». كرر لحد ما ألكاه.";
+    }
+
+    private void startAutoFind(Cheat c) {
+        if (busy) return;
+        if (sfx != null) sfx.click();
+        pendingCheat = c;
+        setSearchType(c.preferredType);
+        if (isFloatCheat(c)) {
+            runUnknownScan();
+        } else {
+            NativeEngineBridge.nativeTrainerReset();
+            haveScan = false;
+            resultsBox.removeAllViews();
+            edtValue.setText("");
+            edtValue.requestFocus();
+        }
+        txtStatus.setText(nextStepText());
+    }
+
+    /** After a scan in the auto flow: link automatically once 1..3 candidates are left. */
+    private boolean tryAutoLink(long n) {
+        Cheat c = pendingCheat;
+        if (c == null || n < 1 || n > 3) return false;
+        int got = NativeEngineBridge.nativeTrainerGetResults(resAddrs, resVals);
+        int pick = -1;
+        for (int i = 0; i < got && pick < 0; i++) {
+            if (isFloatCheat(c)) {
+                float v = Float.intBitsToFloat(resVals[i]);
+                if (v > 0.5f && v < 1.0e6f) pick = i;
+            } else {
+                pick = i;
+            }
+        }
+        if (pick < 0) return false;
+        int slot = indexOf(c);
+        if (c.on) NativeEngineBridge.nativeTrainerUnlock(slot);
+        c.on = false;
+        c.addr = resAddrs[pick];
+        c.type = searchType;
+        pendingCheat = null;
+        if (c.freezeCurrent) {
+            txtStatus.setText("✅ لكيت «" + c.name + "». املي العداد (دمك كامل) وشغّل المفتاح.");
+        } else {
+            setCheat(c, true);
+            txtStatus.setText("✅ لكيت «" + c.name + "» وتفعّل.");
+        }
+        updateCheatRow(c);
+        return true;
     }
 
     /* ================================================================ layout */
@@ -254,6 +321,14 @@ public class TrainerPanel extends FrameLayout {
 
             c.status = label("", 11, COL_DIM, false);
             row.addView(c.status);
+            Button auto = button("🔍 دوّر عليه تلقائياً", COL_CRIMSON);
+            auto.setOnClickListener(new OnClickListener() {
+                @Override public void onClick(View v) { startAutoFind(c); }
+            });
+            LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            alp.topMargin = dp(6);
+            row.addView(auto, alp);
             box.addView(row, rlp);
             updateCheatRow(c);
         }
@@ -486,12 +561,24 @@ public class TrainerPanel extends FrameLayout {
         }
         haveScan = true;
         if (unknown) {
-            txtStatus.setText("تم الحفظ. خلي القيمة تتغير باللعبة (مثلاً اضربك عدو) ورجع اضغط «نقصت ▼» أو «زادت ▲».");
+            txtStatus.setText(pendingCheat != null ? nextStepText()
+                    : "تم الحفظ. خلي القيمة تتغير باللعبة (مثلاً اضربك عدو) ورجع اضغط «نقصت ▼» أو «زادت ▲».");
             resultsBox.removeAllViews();
             return;
         }
+        if (tryAutoLink(n)) {
+            showResults();
+            return;
+        }
         if (n == 0) {
-            txtStatus.setText("ما لكيت شي. جرب النوع الثاني (صحيح/كسري) أو ابدأ من جديد.");
+            if (pendingCheat != null) {
+                txtStatus.setText("ما لكيت شي. اضغط «🔍 دوّر عليه تلقائياً» مرة ثانية ونبدي من جديد.");
+                pendingCheat = null;
+            } else {
+                txtStatus.setText("ما لكيت شي. جرب النوع الثاني (صحيح/كسري) أو ابدأ من جديد.");
+            }
+        } else if (pendingCheat != null) {
+            txtStatus.setText(String.format(Locale.US, "باقي %,d احتمال. ", n) + nextStepText());
         } else if (n > MAX_SHOWN) {
             txtStatus.setText(String.format(Locale.US, "%,d نتيجة. غيّر القيمة باللعبة وصفّي مرة ثانية.", n));
         } else {

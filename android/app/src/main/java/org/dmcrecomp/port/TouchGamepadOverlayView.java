@@ -301,6 +301,41 @@ public class TouchGamepadOverlayView extends View {
     private float hudScale = 1.0f;     /* 0.7 .. 1.3 */
     private float hudOpacity = 1.0f;   /* 0.3 .. 1.0 */
     private boolean hapticsOn = true;
+    /* Button style: 0 original, 1 neon circle, 2 neon hexagon, 3 minimal outline */
+    public static final int STYLE_ORIGINAL = 0, STYLE_NEON = 1, STYLE_HEX = 2, STYLE_MINIMAL = 3;
+    private int hudStyle = STYLE_ORIGINAL;
+    private final Path shapePath = new Path();
+    private static final int COL_NEON_VIOLET = Color.rgb(178, 102, 255);
+
+    public void setHudStyle(int style) {
+        hudStyle = (style < 0 || style > 3) ? STYLE_ORIGINAL : style;
+        invalidate();
+    }
+
+    /** Neon styles recolor the neutral (white/silver) controls violet; colored ones keep their color. */
+    private int styledColor(int color) {
+        if ((hudStyle == STYLE_NEON || hudStyle == STYLE_HEX) && (color == COL_WHITE || color == COL_SILVER)) {
+            return COL_NEON_VIOLET;
+        }
+        return color;
+    }
+
+    /** Draws the control outline/fill in the chosen shape (circle or hexagon). */
+    private void drawShape(Canvas canvas, float cx, float cy, float r, Paint p) {
+        if (hudStyle != STYLE_HEX) {
+            canvas.drawCircle(cx, cy, r, p);
+            return;
+        }
+        shapePath.reset();
+        for (int i = 0; i < 6; i++) {
+            double a = Math.toRadians(60 * i - 90);
+            float x = cx + (float) (r * Math.cos(a));
+            float y = cy + (float) (r * Math.sin(a));
+            if (i == 0) shapePath.moveTo(x, y); else shapePath.lineTo(x, y);
+        }
+        shapePath.close();
+        canvas.drawPath(shapePath, p);
+    }
 
     public void setHudLayout(float scale, float opacity, boolean haptics) {
         hudScale = Math.max(0.6f, Math.min(1.4f, scale));
@@ -886,13 +921,16 @@ public class TouchGamepadOverlayView extends View {
         boolean engaged = c.pressed || now < c.pulseHoldUntilMs;
         boolean stanceLit = engaged || (liveStance != STANCE_NONE && liveStance == c.chordStance);
 
-        int cr = Color.red(c.accentColor);
-        int cg = Color.green(c.accentColor);
-        int cb = Color.blue(c.accentColor);
+        int wingColor = styledColor(c.accentColor);
+        int cr = Color.red(wingColor);
+        int cg = Color.green(wingColor);
+        int cb = Color.blue(wingColor);
 
-        wingFill.setShader(engaged ? c.activeGrad : c.idleGrad);
-        canvas.drawPath(c.wingPath, wingFill);
-        wingFill.setShader(null);
+        if (hudStyle != STYLE_MINIMAL || engaged) {
+            wingFill.setShader(engaged ? c.activeGrad : c.idleGrad);
+            canvas.drawPath(c.wingPath, wingFill);
+            wingFill.setShader(null);
+        }
 
         /* Whisper-soft outer glow halo */
         wingGlow.setStrokeWidth(Math.max(3.0f, 2.2f * dp));
@@ -913,7 +951,7 @@ public class TouchGamepadOverlayView extends View {
         boolean engaged = c.pressed || now < c.pulseHoldUntilMs;
         boolean stanceWarm = (c.chordStance != STANCE_NONE && liveStance == c.chordStance);
 
-        int ringColor = c.accentColor;
+        int ringColor = styledColor(c.accentColor);
         if (c.inheritsGrace && !engaged && liveStance != STANCE_NONE) {
             ringColor = (liveStance == STANCE_ANGEL) ? COL_ANGEL : COL_DEMON;
         }
@@ -921,30 +959,39 @@ public class TouchGamepadOverlayView extends View {
         int cg = Color.green(ringColor);
         int cb = Color.blue(ringColor);
 
-        /* Frosted glass fill */
-        fillPaint.setShader(engaged ? c.activeGrad : c.idleGrad);
-        canvas.drawCircle(c.cx, c.cy, c.r, fillPaint);
-        fillPaint.setShader(null);
+        boolean neon = (hudStyle == STYLE_NEON || hudStyle == STYLE_HEX);
 
-        /* Whisper-soft outer glow halo */
+        /* Frosted glass fill (minimal style: none, only when pressed) */
+        if (hudStyle != STYLE_MINIMAL || engaged) {
+            fillPaint.setShader(engaged ? c.activeGrad : c.idleGrad);
+            drawShape(canvas, c.cx, c.cy, c.r, fillPaint);
+            fillPaint.setShader(null);
+        }
+
+        /* Whisper-soft outer glow halo (stronger in neon styles) */
         boolean colored = (ringColor != COL_WHITE && ringColor != COL_SILVER);
-        glowPaint.setStrokeWidth(Math.max(2.6f, (c.isHero ? 2.6f : 2.1f) * dp));
+        glowPaint.setStrokeWidth(Math.max(2.6f, (c.isHero ? 2.6f : 2.1f) * dp * (neon ? 2.2f : 1f)));
         int haloAlpha = engaged ? 90 : (stanceWarm ? 55 : (colored ? 36 : (c.isHero ? 28 : 18)));
-        glowPaint.setColor(Color.argb(haloAlpha, cr, cg, cb));
-        canvas.drawCircle(c.cx, c.cy, c.r, glowPaint);
+        if (neon) haloAlpha = Math.min(255, haloAlpha + 40);
+        if (hudStyle == STYLE_MINIMAL) haloAlpha = engaged ? 60 : 0;
+        if (haloAlpha > 0) {
+            glowPaint.setColor(Color.argb(haloAlpha, cr, cg, cb));
+            drawShape(canvas, c.cx, c.cy, c.r, glowPaint);
+        }
 
         /* Crisp razor-thin hairline luminous ring */
-        float sw = Math.max(1.4f, (c.isHero ? 1.15f : 0.85f) * dp);
+        float sw = Math.max(1.4f, (c.isHero ? 1.15f : 0.85f) * dp * (neon ? 1.6f : 1f));
         strokePaint.setStrokeWidth(sw);
         int strokeAlpha = engaged ? 255 : (stanceWarm ? 240 : (c.isHero ? 225 : (colored ? 205 : 170)));
+        if (hudStyle == STYLE_MINIMAL && !engaged) strokeAlpha = Math.min(strokeAlpha, 140);
         strokePaint.setColor(Color.argb(strokeAlpha, cr, cg, cb));
-        canvas.drawCircle(c.cx, c.cy, c.r, strokePaint);
+        drawShape(canvas, c.cx, c.cy, c.r, strokePaint);
 
         /* Delicate inner concentric hairline for Hero Sword & Devil Trigger */
         if (c.isHero || c.id == ID_DEVIL_TRIG) {
             strokePaint.setStrokeWidth(Math.max(1.0f, 0.55f * dp));
             strokePaint.setColor(Color.argb(engaged ? 150 : 52, cr, cg, cb));
-            canvas.drawCircle(c.cx, c.cy, c.r * 0.88f, strokePaint);
+            drawShape(canvas, c.cx, c.cy, c.r * 0.88f, strokePaint);
         }
 
         /* Crisp large vector icon */

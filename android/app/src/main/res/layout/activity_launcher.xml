@@ -751,6 +751,28 @@
                                     android:progressTint="@color/accent_crimson"
                                     android:thumbTint="@color/accent_crimson" />
 
+                                <TextView
+                                    style="@style/LauncherFieldLabel"
+                                    android:layout_marginTop="10dp"
+                                    android:text="@string/hud_style_label" />
+
+                                <Spinner
+                                    android:id="@+id/spnHudStyle"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="46dp"
+                                    android:background="@drawable/bg_neon_button"
+                                    android:popupBackground="@color/bg_panel" />
+
+                                <CheckBox
+                                    android:id="@+id/chkHideWithController"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:checked="true"
+                                    android:minHeight="44dp"
+                                    android:text="@string/chk_hide_with_controller"
+                                    android:textColor="@color/text_primary"
+                                    android:textSize="13sp" />
+
                                 <CheckBox
                                     android:id="@+id/chkHaptics"
                                     android:layout_width="match_parent"
@@ -1001,9 +1023,9 @@
         android:id="@+id/btnTrainerFab"
         android:layout_width="40dp"
         android:layout_height="40dp"
-        android:layout_gravity="start|center_vertical"
-        android:layout_marginStart="10dp"
-        android:layout_marginBottom="90dp"
+        android:layout_gravity="top|end"
+        android:layout_marginTop="40dp"
+        android:layout_marginEnd="160dp"
         android:background="@drawable/bg_trainer_fab"
         android:contentDescription="@string/menu_trainer"
         android:gravity="center"
@@ -1017,9 +1039,9 @@
         android:id="@+id/btnScreenshotFab"
         android:layout_width="40dp"
         android:layout_height="40dp"
-        android:layout_gravity="start|center_vertical"
-        android:layout_marginStart="10dp"
-        android:layout_marginBottom="0dp"
+        android:layout_gravity="top|end"
+        android:layout_marginTop="40dp"
+        android:layout_marginEnd="208dp"
         android:background="@drawable/bg_trainer_fab"
         android:gravity="center"
         android:text="📷"
