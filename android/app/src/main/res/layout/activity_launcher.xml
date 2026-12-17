@@ -103,15 +103,18 @@
 
                         <TextView
                             android:id="@+id/txtHeroTitle"
-                            android:layout_width="wrap_content"
+                            android:layout_width="match_parent"
                             android:layout_height="wrap_content"
                             android:fontFamily="serif"
                             android:letterSpacing="0.12"
                             android:shadowColor="#FFFF2A5A"
                             android:shadowRadius="22"
-                            android:singleLine="true"
                             android:text="@string/launcher_title"
                             android:textColor="#FFFFF0F4"
+                            android:autoSizeTextType="uniform"
+                            android:autoSizeMinTextSize="14sp"
+                            android:autoSizeMaxTextSize="24sp"
+                            android:maxLines="1"
                             android:textSize="24sp"
                             android:textStyle="bold" />
 
@@ -148,6 +151,7 @@
                     <TextView
                         android:id="@+id/chipVulkan"
                         style="@style/LauncherChip"
+                        android:maxLines="1"
                         android:layout_marginStart="6dp"
                         android:text="@string/chip_vulkan" />
                 </LinearLayout>

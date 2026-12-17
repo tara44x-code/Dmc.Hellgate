@@ -2,7 +2,7 @@
 <resources>
     <string name="app_name">Dmc.Hellgate</string>
     <string name="launcher_title">DMC · HELLGATE</string>
-    <string name="launcher_tagline">TABLET EDITION • NATIVE ARM64</string>
+    <string name="launcher_tagline">TABLET EDITION</string>
     <string name="launcher_subtitle">Static x86-32 Recompilation • ARM64 Native (DXVK Vulkan)</string>
     <string name="cd_game_logo">Game logo from your DmC install</string>
     <string name="chip_arch">ARM64</string>
