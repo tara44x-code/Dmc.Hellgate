@@ -97,7 +97,7 @@ public final class CrashReport {
         tv.setText(text);
         tv.setTextIsSelectable(true);
         tv.setTypeface(Typeface.MONOSPACE);
-        tv.setTextSize(11);
+        tv.setTextSize(10);
         int pad = (int) (16 * act.getResources().getDisplayMetrics().density);
         tv.setPadding(pad, pad, pad, pad);
         ScrollView sv = new ScrollView(act);
@@ -155,10 +155,70 @@ public final class CrashReport {
                 try (InputStream in = e.getTraceInputStream()) {
                     if (in != null) sb.append('\n').append(readStream(in, 80));
                 }
+            } else if (r == ApplicationExitInfo.REASON_CRASH_NATIVE
+                    && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                /* Android 12+: the tombstone (protobuf). Its text fields (signal, fault
+                 * address, library and function names of the backtrace) are enough. */
+                try (InputStream in = e.getTraceInputStream()) {
+                    if (in != null) sb.append("\n--- tombstone ---\n").append(tombstoneStrings(in, 140));
+                }
             }
+            String log = ownLogTail(120);
+            if (!log.isEmpty()) sb.append("\n--- app log (last lines) ---\n").append(log);
             return sb.toString();
         } catch (Throwable t) {
             return null;
+        }
+    }
+
+    /** Printable text runs from a protobuf tombstone, in order, without repeats. */
+    private static String tombstoneStrings(InputStream in, int maxLines) throws java.io.IOException {
+        java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream();
+        byte[] buf = new byte[16384];
+        int n;
+        while ((n = in.read(buf)) > 0 && bos.size() < 4 * 1024 * 1024) bos.write(buf, 0, n);
+        byte[] b = bos.toByteArray();
+        StringBuilder out = new StringBuilder();
+        java.util.HashSet<String> seen = new java.util.HashSet<>();
+        int lines = 0, start = -1;
+        for (int i = 0; i <= b.length && lines < maxLines; i++) {
+            boolean printable = i < b.length && b[i] >= 0x20 && b[i] < 0x7F;
+            if (printable) {
+                if (start < 0) start = i;
+            } else if (start >= 0) {
+                if (i - start >= 5) {
+                    String str = new String(b, start, i - start, StandardCharsets.US_ASCII);
+                    if (seen.add(str)) {
+                        out.append(str).append('\n');
+                        lines++;
+                    }
+                }
+                start = -1;
+            }
+        }
+        return out.toString();
+    }
+
+    /** Last lines of this app's own log (Android lets an app read its own lines). */
+    private static String ownLogTail(int lines) {
+        try {
+            Process p = new ProcessBuilder("logcat", "-d", "-v", "time", "-t", String.valueOf(lines * 4))
+                    .redirectErrorStream(true).start();
+            java.util.ArrayDeque<String> tail = new java.util.ArrayDeque<>();
+            try (BufferedReader br = new BufferedReader(new InputStreamReader(p.getInputStream(), StandardCharsets.UTF_8))) {
+                String line;
+                while ((line = br.readLine()) != null) {
+                    if (line.contains("chatty") || line.contains("HellgateVideo")) continue;
+                    tail.addLast(line);
+                    if (tail.size() > lines) tail.removeFirst();
+                }
+            }
+            p.destroy();
+            StringBuilder sb = new StringBuilder();
+            for (String l : tail) sb.append(l).append('\n');
+            return sb.toString();
+        } catch (Exception ex) {
+            return "";
         }
     }
 
