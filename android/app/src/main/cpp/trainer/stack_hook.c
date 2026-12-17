@@ -5,8 +5,16 @@
  * because its host stack ran out ("stack pointer is not in a rw map; likely due to stack
  * overflow"). The prebuilt engine (libDmCRecomp.so) asks for 8 MB per game thread. This file
  * redirects the engine's import of pthread_attr_setstacksize (its GOT slot) to a wrapper that
- * raises every request of 4 MB or more to 64 MB. Stacks are reserved lazily, so the cost is
- * address space, not RAM. Nothing else in the engine is touched.
+ * raises every request of 4 MB or more to 1 GB. Stacks are reserved lazily (bionic maps them
+ * MAP_NORESERVE), so the cost is address space; RAM is used only as deep as a thread goes.
+ * Nothing else in the engine is touched.
+ *
+ * Root cause (found from a tablet crash report + the game exe): in the v0.7.11 "hot_fast"
+ * TUs, loop back-edges to split targets are lowered as ordinary calls (the _fast caller copies
+ * its HotRegs back after the call, so the call cannot become a tail call). Example: the
+ * element loop of operator<<(FArchive&, TArray<WORD>&) at guest 0x00547167..0x0054724B
+ * recurses once per array element (688 bytes of host stack each), so loading a large index
+ * buffer needs hundreds of MB of host stack. 1 GB covers ~1.5 million elements.
  *
  * Runs from JNI_OnLoad of libhellgate_trainer.so, which Java loads right after the engine and
  * before the engine starts any game thread.
@@ -24,7 +32,7 @@
 #define SLOG(...) __android_log_print(ANDROID_LOG_INFO, "HellgateStack", __VA_ARGS__)
 
 #define BIG_THRESHOLD (4u * 1024u * 1024u)
-#define BIG_STACK     (64u * 1024u * 1024u)
+#define BIG_STACK     ((size_t)1024u * 1024u * 1024u)
 
 static int (*real_setstacksize)(pthread_attr_t *, size_t) = NULL;
 static volatile unsigned g_raised = 0;
@@ -128,7 +136,7 @@ int hellgate_install_stack_hook(const char *engine_lib_suffix) {
         if (req.patched && real_setstacksize == NULL) real_setstacksize = libc;
         if (req.patched && real_setstacksize == (void *)hg_setstacksize) real_setstacksize = libc;
     }
-    SLOG("stack hook: %d slot(s) patched in %s (game threads >= 4 MB -> 64 MB)",
+    SLOG("stack hook: %d slot(s) patched in %s (game threads >= 4 MB -> 1 GB)",
          req.patched, engine_lib_suffix);
     return req.patched;
 }
