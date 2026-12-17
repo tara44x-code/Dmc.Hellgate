@@ -41,6 +41,7 @@ import android.widget.SeekBar;
 import android.widget.Spinner;
 import android.widget.TextView;
 
+import java.io.File;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Calendar;
@@ -885,9 +886,87 @@ public class LauncherActivity extends Activity
         refreshStartButtonState();
 
         ioExecutor.execute(() -> {
-            String raw = NativeEngineBridge.nativeValidateGameDir(dirPath);
-            applyValidationResult(dirPath, raw);
+            /* Dmc.Hellgate: accept the game root, Binaries/, Binaries/Win32/, or a folder
+             * that holds the game folder one or two levels down. */
+            String root = findGameRoot(dirPath);
+            String raw = NativeEngineBridge.nativeValidateGameDir(root != null ? root : dirPath);
+            if (root == null) {
+                raw = withWhereWeLooked(raw, dirPath);
+            }
+            applyValidationResult(root != null ? root : dirPath, raw);
         });
+    }
+
+    /** Case-insensitive child lookup (Android storage is case-sensitive, Windows copies are not). */
+    private static File childCi(File dir, String name) {
+        File exact = new File(dir, name);
+        if (exact.exists()) return exact;
+        String[] names = dir.list();
+        if (names == null) return null;
+        for (String n : names) {
+            if (n.equalsIgnoreCase(name)) return new File(dir, n);
+        }
+        return null;
+    }
+
+    private static boolean hasGameExe(File root) {
+        File b = childCi(root, "Binaries");
+        File w = (b != null) ? childCi(b, "Win32") : null;
+        File e = (w != null) ? childCi(w, "DMC-DevilMayCry.exe") : null;
+        return e != null && e.isFile();
+    }
+
+    private static String findGameRoot(String picked) {
+        if (picked == null) return null;
+        File p = new File(picked);
+        if (hasGameExe(p)) return p.getAbsolutePath();
+        /* picked Binaries/ or Binaries/Win32/ */
+        File up = p;
+        for (int i = 0; i < 2 && up != null; i++) {
+            up = up.getParentFile();
+            if (up != null && hasGameExe(up)) return up.getAbsolutePath();
+        }
+        /* picked a parent folder: search two levels down */
+        File[] kids = p.listFiles();
+        if (kids == null) return null;
+        for (File k : kids) {
+            if (!k.isDirectory()) continue;
+            if (hasGameExe(k)) return k.getAbsolutePath();
+        }
+        for (File k : kids) {
+            if (!k.isDirectory()) continue;
+            File[] grand = k.listFiles();
+            if (grand == null) continue;
+            for (File g : grand) {
+                if (g.isDirectory() && hasGameExe(g)) return g.getAbsolutePath();
+            }
+        }
+        return null;
+    }
+
+    /** Adds the checked path and what is inside it, so a wrong pick is easy to spot. */
+    private static String withWhereWeLooked(String raw, String picked) {
+        File p = new File(picked);
+        String[] names = p.list();
+        String inside;
+        if (names == null) {
+            inside = p.exists() ? "cannot read this folder: allow All files access"
+                    : "folder does not exist";
+        } else if (names.length == 0) {
+            inside = "folder is empty";
+        } else {
+            java.util.Arrays.sort(names, String.CASE_INSENSITIVE_ORDER);
+            StringBuilder sb = new StringBuilder();
+            int shown = Math.min(names.length, 6);
+            for (int i = 0; i < shown; i++) {
+                if (i > 0) sb.append(", ");
+                sb.append(names[i]);
+            }
+            if (names.length > shown) sb.append(", …");
+            inside = "contains: " + sb;
+        }
+        String base = (raw != null) ? raw : "FAIL|0|Validation failed";
+        return base + "\nChecked: " + picked + "\n" + inside;
     }
 
     private void applyValidationResult(final String dirPath, final String raw) {
