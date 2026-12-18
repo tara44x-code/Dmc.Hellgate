@@ -154,6 +154,10 @@ public class NativeEngineBridge {
                                                     float value, int mode);
     /** What a rule found, e.g. "OK = 1000" or "searching…". */
     public static native String nativeUe3RuleStatus(int slot);
+    /** Orb wallet search inside game-state objects: hits holding <value> (refine keeps matching ones). */
+    public static native int nativeUe3ValueScan(int value, boolean refine);
+    /** Keeps the current scan hits (1..8) at <value> in rule <slot>. */
+    public static native boolean nativeUe3ValueLock(int slot, float value);
     /** Calibration result plus the interesting properties of the player objects. */
     public static native String nativeUe3Report();
 

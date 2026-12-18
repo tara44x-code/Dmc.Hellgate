@@ -399,7 +399,12 @@ public class TrainerPanel extends FrameLayout {
     private static final String DT_PATTERN =
             "*DevilTrigger*|*DTGauge*|*DevilGauge*|*DTPoints*|*DTMeter*|*DevilMeter*|*DTAmount*"
             + "|!*Max*|!*Time*|!*Uses*|!*Received*|!*Buffer*|!*Denied*|!*Rate*|!*Cost*|!*Speed*"
-            + "|!*Scale*|!*Duration*|!*Delay*|!*Token*|!*Victim*|!*Health*";
+            + "|!*Scale*|!*Duration*|!*Delay*|!*Token*|!*Victim*|!*Health*|!*Tutorial*|!*Mode*|!*Bonus*"
+            + "|!*Threshold*|!*Enabled*|!*Allowed*|!*Unlock*|!*Count*";
+    /** DmC keeps the live health in m_fCurrentHealth / m_TotalHealth; engine Health is a fallback. */
+    private static final String HP_PATTERN = "m_fCurrentHealth|*CurrentHealth*|Health"
+            + "|!*Max*|!*Total*|!*Bonus*|!*Threshold*|!*Scale*|!*Regen*|!*Received*|!*Item*";
+    private static final String HP_MAX = "m_TotalHealth|*TotalHealth*|HealthMax|m_fMaxHealth";
     private static final String DT_MAX = "Max*DevilTrigger*|*DevilTrigger*Max*|Max*DT*|*DT*Max*";
     /** Red orb wallet; stats counters (received/used/pickups) and pickup values are left alone. */
     private static final String ORB_PATTERN =
@@ -420,7 +425,8 @@ public class TrainerPanel extends FrameLayout {
 
     private static void setGod(boolean on) {
         smartGod = on;
-        NativeEngineBridge.nativeUe3SetRule(R_GOD, on, NativeEngineBridge.UE3_PAWN, "Health", "HealthMax", 0f);
+        NativeEngineBridge.nativeUe3SetRuleEx(R_GOD, on, NativeEngineBridge.UE3_PAWN, HP_PATTERN, HP_MAX, 0f,
+                NativeEngineBridge.UE3_MODE_KEEP_MAX);
     }
 
     private static void setDT(boolean on) {
@@ -432,15 +438,102 @@ public class TrainerPanel extends FrameLayout {
                 NativeEngineBridge.UE3_MODE_KEEP_MAX);
     }
 
-    private static void setOrbs(boolean on) {
-        smartOrbs = on;
-        NativeEngineBridge.nativeUe3SetRuleEx(R_ORBS, on, NativeEngineBridge.UE3_SEARCH, ORB_PATTERN, null, 0f,
-                NativeEngineBridge.UE3_MODE_KEEP_MAX);
+    private static final float ORB_TARGET = 999999f;
+
+    private void setOrbs(boolean on) {
+        if (!on) {
+            smartOrbs = false;
+            NativeEngineBridge.nativeUe3SetRule(R_ORBS, false, 0, null, null, 0f);
+            return;
+        }
+        askOrbCount(false);
     }
+
+    /** The wallet has no plain name: the player types the number on screen, we find it in the
+     *  game's state objects, and once 1..8 places are left it is kept at 999,999. */
+    private void askOrbCount(final boolean refine) {
+        final EditText ed = new EditText(getContext());
+        ed.setInputType(InputType.TYPE_CLASS_NUMBER);
+        ed.setHint(refine ? "العدد الجديد" : "مثلاً 69");
+        ed.setTextColor(COL_TEXT);
+        ed.setHintTextColor(COL_DIM);
+        LinearLayout box = new LinearLayout(getContext());
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(20), dp(8), dp(20), 0);
+        TextView msg = label(refine
+                ? "لكيت أكثر من مكان. اصرف أو اجمع أورب باللعبة، وبعدين اكتب العدد الجديد اللي تشوفه."
+                : "اكتب عدد الـRed Orbs اللي تشوفه هسه باللعبة (بالمتجر أو بالقائمة).", 13, COL_TEXT, false);
+        box.addView(msg);
+        box.addView(ed);
+        new AlertDialog.Builder(getContext(), android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                .setTitle("🔴 Red Orbs")
+                .setView(box)
+                .setPositiveButton("دوّر", (d, w) -> {
+                    int v;
+                    try { v = Integer.parseInt(ed.getText().toString().trim()); } catch (Exception e) { v = -1; }
+                    if (v < 0) { orbsFailed("اكتب رقم صحيح."); return; }
+                    runOrbScan(v, refine);
+                })
+                .setNegativeButton("إلغاء", (d, w) -> orbsFailed(null))
+                .setOnCancelListener(d -> orbsFailed(null))
+                .show();
+    }
+
+    private void runOrbScan(final int value, final boolean refine) {
+        setBusy(true, "يدوّر على الأورب…");
+        worker.execute(() -> {
+            int n;
+            boolean locked = false;
+            try {
+                n = NativeEngineBridge.nativeUe3ValueScan(value, refine);
+                if (n >= 1 && n <= 8) locked = NativeEngineBridge.nativeUe3ValueLock(R_ORBS, ORB_TARGET);
+            } catch (Throwable e) { n = -1; }
+            final int found = n;
+            final boolean ok = locked;
+            ui.post(() -> {
+                setBusy(false, "");
+                if (ok) {
+                    smartOrbs = true;
+                    smartMsg("✅ لكيت الأورب. صارت 999,999 (تتحدث بالشاشة أول ما تفتح المتجر أو تجمع أورب).");
+                    updateSmartStatus();
+                } else if (found > 8) {
+                    askOrbCount(true);
+                } else if (found == 0 && refine) {
+                    orbsFailed("الرقم ما طابق. شغّل المفتاح مرة ثانية ونبدي من جديد.");
+                } else if (found == 0) {
+                    orbsFailed("ما لكيت هذا الرقم. تأكد من العدد ودزلي «فحص المحرك» إذا تكرر.");
+                } else {
+                    orbsFailed("المحرك مو جاهز. ادخل لمرحلة وجرب مرة ثانية.");
+                }
+            });
+        });
+    }
+
+    private void orbsFailed(String why) {
+        smartOrbs = false;
+        if (orbSwitch != null && orbSwitch.isChecked()) {
+            suppressOrbToggle = true;
+            orbSwitch.setChecked(false);
+            suppressOrbToggle = false;
+        }
+        if (why != null) smartMsg("⚠️ " + why);
+        updateSmartStatus();
+    }
+
+    private TextView smartMsgView;
+
+    private void smartMsg(String m) {
+        if (smartMsgView == null) return;
+        smartMsgView.setText(m);
+        smartMsgView.setVisibility(m == null || m.isEmpty() ? View.GONE : View.VISIBLE);
+    }
+
+    private Switch orbSwitch;
+    private boolean suppressOrbToggle = false;
 
     private static void setOneHit(boolean on) {
         smartOneHit = on;
-        NativeEngineBridge.nativeUe3SetRuleEx(R_ONEHIT, on, NativeEngineBridge.UE3_ENEMIES, "Health", null, 1f,
+        NativeEngineBridge.nativeUe3SetRuleEx(R_ONEHIT, on, NativeEngineBridge.UE3_ENEMIES, HP_PATTERN, null, 1f,
                 NativeEngineBridge.UE3_MODE_CLAMP_MAX);
     }
 
@@ -513,9 +606,14 @@ public class TrainerPanel extends FrameLayout {
 
         sec.addView(smartSwitch("❤️ دم لا نهائي", smartGod, R_GOD, TrainerPanel::setGod));
         sec.addView(smartSwitch("😈 Devil Trigger ما يخلص", smartDT, R_DT, TrainerPanel::setDT));
-        sec.addView(smartSwitch("🔴 Red Orbs ما تنقص (تشتري ببلاش)", smartOrbs, R_ORBS, TrainerPanel::setOrbs));
+        sec.addView(smartSwitch("🔴 Red Orbs = 999,999", smartOrbs, R_ORBS, on -> { if (!suppressOrbToggle) setOrbs(on); }));
         sec.addView(smartSwitch("💀 الأعداء يموتون بضربة", smartOneHit, R_ONEHIT, TrainerPanel::setOneHit));
         sec.addView(smartSwitch("🐢 إبطاء اللعب (نص السرعة)", smartSlow, R_SLOW, TrainerPanel::setSlowMo));
+
+        smartMsgView = label("", 13, COL_TEXT, true);
+        smartMsgView.setPadding(0, dp(4), 0, dp(4));
+        smartMsgView.setVisibility(View.GONE);
+        sec.addView(smartMsgView);
 
         Button diag = button("🧪 فحص المحرك (دزلي النتيجة إذا شي ما اشتغل)", COL_VIOLET);
         diag.setOnClickListener(new OnClickListener() {
@@ -540,6 +638,7 @@ public class TrainerPanel extends FrameLayout {
         TextView st = label(initial ? "…" : "مطفي", 11, COL_DIM, false);
         outer.addView(st);
         smartStatus[statusSlot] = st;
+        final boolean isOrbs = statusSlot == R_ORBS;
         row.addView(label(title, 14, COL_TEXT, true),
                 new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         Switch sw = new Switch(getContext());
@@ -552,6 +651,7 @@ public class TrainerPanel extends FrameLayout {
             }
         });
         row.addView(sw);
+        if (isOrbs) orbSwitch = sw;
         return outer;
     }
 
