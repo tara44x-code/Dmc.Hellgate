@@ -796,6 +796,9 @@ public class TrainerPanel extends FrameLayout {
             updateCheatRow(c);
             return;
         }
+        if (c.addr != 0 && (c.addr & 0xFFFFFFFFL) < 0x00401000L) {
+            c.addr = 0;   /* old wrong link into the exe header (fixed in hellgate.18) */
+        }
         if (c.addr == 0) {
             c.on = false;
             updateCheatRow(c);

@@ -261,10 +261,79 @@ static uint8_t *find_arena(void) {
     return found;
 }
 
+/* Parts of the game exe that never hold player values: the PE headers and every section the
+ * exe does not mark writable (code, constants). Words there never change, so unknown-value
+ * searches used to end on them (e.g. MZ header fields at 0x00400004). They are cut out of the
+ * search regions, and nothing can be written to them. */
+#define MAX_EXCL 64
+static region_t g_excl[MAX_EXCL];
+static int      g_nexcl = 0;
+
+static void load_exe_exclusions(void) {
+    g_nexcl = 0;
+    uint8_t h[0x1000];
+    if (host_read((uintptr_t)(g_guest_mem + 0x400000u), h, sizeof(h)) != 0) return;
+    uint32_t lf;
+    memcpy(&lf, h + 0x3C, 4);
+    if (lf < 0x40 || lf > 0x800) return;
+    const uint8_t *pe = h + lf;
+    uint16_t nsec, optsz;
+    uint32_t size_of_headers;
+    memcpy(&nsec, pe + 6, 2);
+    memcpy(&optsz, pe + 20, 2);
+    memcpy(&size_of_headers, pe + 24 + 60, 4);
+    if (size_of_headers < 0x200 || size_of_headers > 0x10000) size_of_headers = 0x1000;
+    g_excl[g_nexcl].start = 0x400000u;
+    g_excl[g_nexcl].end = 0x400000u + ((size_of_headers + 0xFFFu) & ~0xFFFu);
+    g_nexcl++;
+    const uint8_t *sec = pe + 24 + optsz;
+    for (int i = 0; i < nsec && g_nexcl < MAX_EXCL; i++, sec += 40) {
+        if (sec + 40 > h + sizeof(h)) break;
+        uint32_t vsize, vaddr, ch;
+        memcpy(&vsize, sec + 8, 4);
+        memcpy(&vaddr, sec + 12, 4);
+        memcpy(&ch, sec + 36, 4);
+        if (ch & 0x80000000u) continue;                /* IMAGE_SCN_MEM_WRITE: keep */
+        if (vsize == 0 || vaddr == 0) continue;
+        g_excl[g_nexcl].start = 0x400000u + vaddr;
+        g_excl[g_nexcl].end = 0x400000u + ((vaddr + vsize + 0xFFFu) & ~0xFFFu);
+        g_nexcl++;
+    }
+    TLOG("exe: %d read-only ranges excluded from search", g_nexcl);
+}
+
+/* Remove [xs, xe) from the region list. */
+static void cut_regions(uint32_t xs, uint32_t xe) {
+    for (int i = 0; i < g_nregions; i++) {
+        region_t r = g_regions[i];
+        if (xe <= r.start || xs >= r.end) continue;
+        if (xs <= r.start && xe >= r.end) {                     /* fully covered: drop */
+            memmove(&g_regions[i], &g_regions[i + 1], (size_t)(g_nregions - i - 1) * sizeof(region_t));
+            g_nregions--;
+            i--;
+        } else if (xs > r.start && xe < r.end) {                 /* hole in the middle: split */
+            if (g_nregions >= MAX_REGIONS) { g_regions[i].end = xs; continue; }
+            memmove(&g_regions[i + 2], &g_regions[i + 1], (size_t)(g_nregions - i - 1) * sizeof(region_t));
+            g_regions[i].end = xs;
+            g_regions[i + 1].start = xe;
+            g_regions[i + 1].end = r.end;
+            g_nregions++;
+            i++;
+        } else if (xs <= r.start) {
+            g_regions[i].start = xe;
+        } else {
+            g_regions[i].end = xs;
+        }
+    }
+}
+
 static int ensure_arena(void) {
     if (!g_guest_mem) {
         g_guest_mem = find_arena();
-        if (g_guest_mem) TLOG("guest arena found at %p", (void *)g_guest_mem);
+        if (g_guest_mem) {
+            TLOG("guest arena found at %p", (void *)g_guest_mem);
+            load_exe_exclusions();
+        }
     }
     return g_guest_mem ? 0 : -1;
 }
@@ -316,6 +385,8 @@ static int refresh_regions(void) {
         }
     }
     fclose(f);
+    if (g_nexcl == 0) load_exe_exclusions();   /* header may not have been readable yet */
+    for (int i = 0; i < g_nexcl; i++) cut_regions(g_excl[i].start, g_excl[i].end);
     return g_nregions;
 }
 
@@ -652,8 +723,8 @@ const char *trainer_arena_info(void) {
     pthread_mutex_lock(&g_tmu);
     refresh_regions();
     vm_available();
-    snprintf(b, sizeof(b), "arena=%p regions=%d memfd=%d/%d vm=%d/%d anon=%d",
-             (void *)g_guest_mem, g_nregions, g_memfd, g_memfd_errno, g_vm_ok, g_vm_errno, g_nhr);
+    snprintf(b, sizeof(b), "arena=%p regions=%d memfd=%d/%d vm=%d/%d anon=%d excl=%d",
+             (void *)g_guest_mem, g_nregions, g_memfd, g_memfd_errno, g_vm_ok, g_vm_errno, g_nhr, g_nexcl);
     pthread_mutex_unlock(&g_tmu);
     return b;
 }
