@@ -114,4 +114,9 @@
     <string name="label_screen_mode">الشاشة</string>
     <string name="chk_splash_video">فيديو البداية بدل صورة Unreal 🎬</string>
     <string name="screen_mode_full">كامل الشاشة (حسب الجهاز)</string>
+    <string name="chk_gyro">الجايروسكوب للكاميرا (حرّك الجهاز حتى تلتفت) 📱</string>
+    <string name="label_gyro_sens">حساسية الجايروسكوب: %1$.1fx</string>
+    <string name="chk_gyro_inv_x">اعكس الجايرو يمين / يسار</string>
+    <string name="chk_gyro_inv_y">اعكس الجايرو فوك / جوه</string>
+    <string name="gyro_missing">هذا الجهاز ما بيه جايروسكوب</string>
 </resources>

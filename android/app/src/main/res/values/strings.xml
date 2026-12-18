@@ -142,4 +142,9 @@
     <string name="label_screen_mode">Screen</string>
     <string name="chk_splash_video">Start-up video instead of the Unreal picture 🎬</string>
     <string name="screen_mode_full">Full screen (fit this device)</string>
+    <string name="chk_gyro">Gyroscope camera (tilt the tablet to look) 📱</string>
+    <string name="label_gyro_sens">Gyroscope sensitivity: %1$.1fx</string>
+    <string name="chk_gyro_inv_x">Invert gyro left / right</string>
+    <string name="chk_gyro_inv_y">Invert gyro up / down</string>
+    <string name="gyro_missing">This device has no gyroscope</string>
 </resources>

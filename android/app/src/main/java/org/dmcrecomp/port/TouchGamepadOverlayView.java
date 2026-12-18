@@ -1881,4 +1881,75 @@ public class TouchGamepadOverlayView extends View {
         p.setPathEffect(new android.graphics.DashPathEffect(new float[] { 10f * dp, 6f * dp }, 0));
         canvas.drawCircle(cx, cy, r + 6f * dp, p);
     }
+
+    /* =========================================================================
+     * Dmc.Hellgate gyroscope camera: turning the tablet turns the camera (right stick).
+     * A finger on the camera area always wins; the gyro adds on top when no finger looks.
+     * ========================================================================= */
+    private android.hardware.SensorManager gyroSm;
+    private android.hardware.SensorEventListener gyroListener;
+    private float gyroSens = 1.0f;
+    private boolean gyroInvX = false, gyroInvY = false;
+    private int gyroRX = 0, gyroRY = 0;
+    /* full stick at GYRO_FULL_RAD rad/s x sensitivity; below GYRO_NOISE_RAD it is hand tremor */
+    private static final float GYRO_FULL_RAD = 2.5f;
+    private static final float GYRO_NOISE_RAD = 0.035f;
+
+    public void setGyroSettings(float sensitivity, boolean invertX, boolean invertY) {
+        gyroSens = Math.max(0.2f, Math.min(3.0f, sensitivity));
+        gyroInvX = invertX;
+        gyroInvY = invertY;
+    }
+
+    public boolean startGyro() {
+        if (gyroListener != null) return true;
+        gyroSm = (android.hardware.SensorManager) getContext().getSystemService(android.content.Context.SENSOR_SERVICE);
+        if (gyroSm == null) return false;
+        android.hardware.Sensor g = gyroSm.getDefaultSensor(android.hardware.Sensor.TYPE_GYROSCOPE);
+        if (g == null) return false;
+        gyroListener = new android.hardware.SensorEventListener() {
+            @Override public void onSensorChanged(android.hardware.SensorEvent e) { onGyro(e.values); }
+            @Override public void onAccuracyChanged(android.hardware.Sensor s, int a) { }
+        };
+        return gyroSm.registerListener(gyroListener, g, android.hardware.SensorManager.SENSOR_DELAY_GAME);
+    }
+
+    public void stopGyro() {
+        if (gyroSm != null && gyroListener != null) gyroSm.unregisterListener(gyroListener);
+        gyroListener = null;
+        if (gyroRX != 0 || gyroRY != 0) {
+            gyroRX = 0;
+            gyroRY = 0;
+            if (cameraPointerId == -1) { camRX = 0; camRY = 0; pushXInput(); }
+        }
+    }
+
+    private static int gyroAxis(float rad, float sens) {
+        float a = Math.abs(rad);
+        if (a < GYRO_NOISE_RAD) return 0;
+        float t = Math.min(1f, (a - GYRO_NOISE_RAD) * sens / GYRO_FULL_RAD);
+        int v = Math.round(CAM_DEADZONE_OFFSET + t * (32767f - CAM_DEADZONE_OFFSET));
+        return rad < 0 ? -v : v;
+    }
+
+    private void onGyro(float[] v) {
+        if (getVisibility() != VISIBLE || editMode) return;
+        /* Landscape: yaw (turn left/right) is rotation about the device's X axis, pitch about Y.
+         * Which way is "left" depends on which side the tablet is turned to. */
+        int rot = android.view.Surface.ROTATION_90;
+        try { rot = getDisplay() != null ? getDisplay().getRotation() : rot; } catch (Throwable ignored) { }
+        float yaw = v[0], pitch = v[1];
+        if (rot == android.view.Surface.ROTATION_270) { yaw = -yaw; pitch = -pitch; }
+        int rx = gyroAxis(-yaw, gyroSens);
+        int ry = gyroAxis(pitch, gyroSens);
+        if (gyroInvX) rx = -rx;
+        if (gyroInvY) ry = -ry;
+        if (rx == gyroRX && ry == gyroRY) return;
+        gyroRX = rx;
+        gyroRY = ry;
+        if (cameraPointerId != -1) return;          /* finger look has priority */
+        camRX = rx;
+        camRY = ry;
+        pushXInput();
+    }
 }

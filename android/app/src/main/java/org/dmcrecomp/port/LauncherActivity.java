@@ -237,6 +237,9 @@ public class LauncherActivity extends Activity
     private TextView txtHudSizeValue, txtHudOpacityValue, txtUpdateStatus, txtSavesStatus;
     private View btnScreenshotFab;
     private TextView btnSlowFab;
+    private CheckBox chkGyro, chkGyroInvX, chkGyroInvY;
+    private SeekBar seekGyroSens;
+    private TextView txtGyroSens;
     private CheckBox chkSlowButton;
     private LinearLayout hudEditBar;
     private static final String KEY_HUD_CUSTOM = "hud_custom_layout";
@@ -382,6 +385,7 @@ public class LauncherActivity extends Activity
         updateGamepadStatusLabel();
         if (gameplayActive) {
             startFpsOverlay();
+            startGyro();
         } else if (themeVideo != null && launcherContainer.getVisibility() == View.VISIBLE) {
             themeVideo.resumePlayback();
         }
@@ -390,6 +394,7 @@ public class LauncherActivity extends Activity
     @Override
     protected void onPause() {
         stopFpsOverlay(false);
+        if (touchGamepadOverlay != null) touchGamepadOverlay.stopGyro();
         if (themeVideo != null) themeVideo.pausePlayback();
         super.onPause();
     }
@@ -1260,6 +1265,7 @@ public class LauncherActivity extends Activity
     }
 
     private void returnToPortraitLauncher() {
+        if (touchGamepadOverlay != null) touchGamepadOverlay.stopGyro();
         /* Name kept from upstream; Dmc.Hellgate stays landscape. */
         cancelPendingLandscapeLaunch();
         setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
@@ -1404,6 +1410,11 @@ public class LauncherActivity extends Activity
                 /* remembered for the crash report of this session */
                 fpsHandler.postDelayed(() -> hgPrefs().edit()
                         .putString("last_session_info", NativeEngineBridge.stackHookSummary()).apply(), 3000L);
+                /* intro logos are over by now: let menu movies (upgrade previews) play again */
+                if (chkSkipMovies != null && chkSkipMovies.isChecked()) {
+                    fpsHandler.postDelayed(NativeEngineBridge::enableMenuMovies, 20000L);
+                }
+                startGyro();
                 startFpsOverlay();
                 txtEngineStatus.setText(message);
                 txtEngineStatus.setTextColor(getColor(R.color.status_ok));
@@ -1573,6 +1584,36 @@ public class LauncherActivity extends Activity
         /* ---- per-button layout editor + slow-motion quick button ---- */
         touchGamepadOverlay.setLayoutString(sp.getString(KEY_HUD_CUSTOM, ""));
         findViewById(R.id.btnEditHud).setOnClickListener(v -> openHudEditor());
+        /* ---- gyroscope camera ---- */
+        chkGyro = findViewById(R.id.chkGyro);
+        chkGyroInvX = findViewById(R.id.chkGyroInvX);
+        chkGyroInvY = findViewById(R.id.chkGyroInvY);
+        seekGyroSens = findViewById(R.id.seekGyroSens);
+        txtGyroSens = findViewById(R.id.txtGyroSens);
+        chkGyro.setChecked(sp.getBoolean("gyro_on", false));
+        chkGyroInvX.setChecked(sp.getBoolean("gyro_inv_x", false));
+        chkGyroInvY.setChecked(sp.getBoolean("gyro_inv_y", false));
+        seekGyroSens.setProgress(Math.max(0, Math.min(28, sp.getInt("gyro_sens", 8))));
+        Runnable gyroChanged = () -> {
+            sp.edit().putBoolean("gyro_on", chkGyro.isChecked())
+                    .putBoolean("gyro_inv_x", chkGyroInvX.isChecked())
+                    .putBoolean("gyro_inv_y", chkGyroInvY.isChecked())
+                    .putInt("gyro_sens", seekGyroSens.getProgress()).apply();
+            txtGyroSens.setText(getString(R.string.label_gyro_sens, gyroSensValue()));
+            applyGyroSettings();
+            if (gameplayActive) { if (chkGyro.isChecked()) startGyro(); else touchGamepadOverlay.stopGyro(); }
+        };
+        chkGyro.setOnCheckedChangeListener((b, on) -> gyroChanged.run());
+        chkGyroInvX.setOnCheckedChangeListener((b, on) -> gyroChanged.run());
+        chkGyroInvY.setOnCheckedChangeListener((b, on) -> gyroChanged.run());
+        seekGyroSens.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar s, int p, boolean user) { if (user) gyroChanged.run(); }
+            @Override public void onStartTrackingTouch(SeekBar s) { }
+            @Override public void onStopTrackingTouch(SeekBar s) { }
+        });
+        txtGyroSens.setText(getString(R.string.label_gyro_sens, gyroSensValue()));
+        applyGyroSettings();
+
         chkSlowButton = findViewById(R.id.chkSlowButton);
         chkSlowButton.setChecked(sp.getBoolean(KEY_SLOW_FAB, false));
         chkSlowButton.setOnCheckedChangeListener((b, on) -> {
@@ -1725,6 +1766,26 @@ public class LauncherActivity extends Activity
             updateSlowFab();
         }
         if (txtFpsCounter != null) txtFpsCounter.setVisibility(clean ? View.GONE : View.VISIBLE);
+    }
+
+    private float gyroSensValue() {
+        return seekGyroSens == null ? 1f : 0.2f + seekGyroSens.getProgress() * 0.1f;
+    }
+
+    private void applyGyroSettings() {
+        if (touchGamepadOverlay == null || chkGyroInvX == null) return;
+        touchGamepadOverlay.setGyroSettings(gyroSensValue(), chkGyroInvX.isChecked(), chkGyroInvY.isChecked());
+    }
+
+    private boolean gyroWarned = false;
+
+    private void startGyro() {
+        if (touchGamepadOverlay == null || chkGyro == null || !chkGyro.isChecked() || !gameplayActive) return;
+        applyGyroSettings();
+        if (!touchGamepadOverlay.startGyro() && !gyroWarned) {
+            gyroWarned = true;
+            Toast.makeText(this, R.string.gyro_missing, Toast.LENGTH_SHORT).show();
+        }
     }
 
     private void updateSlowFab() {

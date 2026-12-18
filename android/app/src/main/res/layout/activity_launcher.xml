@@ -928,6 +928,46 @@
                                     android:textColor="@color/text_primary"
                                     android:textSize="13sp" />
 
+                                <CheckBox
+                                    android:id="@+id/chkGyro"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:checked="false"
+                                    android:minHeight="44dp"
+                                    android:text="@string/chk_gyro"
+                                    android:textColor="@color/text_primary"
+                                    android:textSize="13sp" />
+
+                                <TextView
+                                    android:id="@+id/txtGyroSens"
+                                    style="@style/LauncherFieldLabel"
+                                    android:text="@string/label_gyro_sens" />
+
+                                <SeekBar
+                                    android:id="@+id/seekGyroSens"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="40dp"
+                                    android:max="28"
+                                    android:progress="8" />
+
+                                <CheckBox
+                                    android:id="@+id/chkGyroInvX"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:minHeight="44dp"
+                                    android:text="@string/chk_gyro_inv_x"
+                                    android:textColor="@color/text_primary"
+                                    android:textSize="13sp" />
+
+                                <CheckBox
+                                    android:id="@+id/chkGyroInvY"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:minHeight="44dp"
+                                    android:text="@string/chk_gyro_inv_y"
+                                    android:textColor="@color/text_primary"
+                                    android:textSize="13sp" />
+
                                 <Button
                                     android:id="@+id/btnEditHud"
                                     android:layout_width="match_parent"

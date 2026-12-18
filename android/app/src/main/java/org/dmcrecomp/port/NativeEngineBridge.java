@@ -156,6 +156,13 @@ public class NativeEngineBridge {
     public static native String nativeUe3RuleStatus(int slot);
     /** Orb wallet search inside game-state objects: hits holding <value> (refine keeps matching ones). */
     public static native int nativeUe3ValueScan(int value, boolean refine);
+    /** Lets menu movies (upgrade previews) play after the skipped intro logos. 1 on, 0 already, -1 n/a. */
+    public static native int nativeEnableMenuMovies();
+
+    public static void enableMenuMovies() {
+        if (!TRAINER_AVAILABLE) return;
+        try { nativeEnableMenuMovies(); } catch (Throwable ignored) { }
+    }
     /** Keeps the current scan hits (1..8) at <value> in rule <slot>. */
     public static native boolean nativeUe3ValueLock(int slot, float value);
     /** Calibration result plus the interesting properties of the player objects. */

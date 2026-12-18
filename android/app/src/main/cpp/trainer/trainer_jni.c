@@ -17,6 +17,7 @@ int ue3_write_once(int target, const char *prop, float value);
 int ue3_set_rule_ex(int slot, int on, int target, const char *prop, const char *src, float value, int mode);
 int ue3_rule_status(int slot, char *out, int cap);
 int ue3_value_scan(int value, int refine);
+int hellgate_enable_menu_movies(void);
 int ue3_value_lock(int slot, float value);
 unsigned hellgate_stack_raised_count(void);
 static int g_stack_patched = 0;
@@ -134,6 +135,11 @@ EXPORT JNIEXPORT jboolean JNICALL JNI_FN(nativeUe3SetRuleEx)(JNIEnv *env, jclass
     if (p) (*env)->ReleaseStringUTFChars(env, prop, p);
     if (s) (*env)->ReleaseStringUTFChars(env, src, s);
     return r == 0 ? JNI_TRUE : JNI_FALSE;
+}
+
+EXPORT JNIEXPORT jint JNICALL JNI_FN(nativeEnableMenuMovies)(JNIEnv *env, jclass c) {
+    (void)env; (void)c;
+    return hellgate_enable_menu_movies();
 }
 
 EXPORT JNIEXPORT jint JNICALL JNI_FN(nativeUe3ValueScan)(JNIEnv *env, jclass c, jint value, jboolean refine) {
