@@ -139,4 +139,7 @@
     <string name="hud_edit_saved">Button layout saved</string>
     <string name="slow_on">Slow motion on</string>
     <string name="slow_off">Normal speed</string>
+    <string name="label_screen_mode">Screen</string>
+    <string name="chk_splash_video">Start-up video instead of the Unreal picture 🎬</string>
+    <string name="screen_mode_full">Full screen (fit this device)</string>
 </resources>

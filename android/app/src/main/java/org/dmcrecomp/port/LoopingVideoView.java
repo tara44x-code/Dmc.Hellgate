@@ -25,6 +25,24 @@ public class LoopingVideoView extends TextureView implements TextureView.Surface
     private int rawRes = 0;
     private int videoW = 1920, videoH = 1080;
     private boolean wantPlaying = true;
+    private float volume = 0f;
+
+    /** 0 = silent background (default), 1 = full volume (start-up video). */
+    public void setVolume(float v) {
+        volume = v;
+        if (player != null) {
+            try { player.setVolume(v, v); } catch (IllegalStateException ignored) { }
+        }
+    }
+
+    /** Plays from the beginning (start-up video each time a game starts). */
+    public void restart() {
+        wantPlaying = true;
+        if (player != null) {
+            try { player.seekTo(0); player.start(); return; } catch (IllegalStateException ignored) { }
+        }
+        if (surface != null) startPlayer();
+    }
 
     public LoopingVideoView(Context ctx) { this(ctx, null); }
 
@@ -66,7 +84,7 @@ public class LoopingVideoView extends TextureView implements TextureView.Surface
             afd.close();
             mp.setSurface(surface);
             mp.setLooping(true);
-            mp.setVolume(0f, 0f);
+            mp.setVolume(volume, volume);
             mp.setOnPreparedListener(new MediaPlayer.OnPreparedListener() {
                 @Override
                 public void onPrepared(MediaPlayer p) {

@@ -549,7 +549,7 @@ static void refresh_targets(void) {
 /* ------------------------------------------------------------------ rules */
 
 #define MAX_RULES 16
-#define MAX_LIST  64
+#define MAX_LIST  128
 enum { MODE_SET = 0, MODE_KEEP_MAX = 1, MODE_CLAMP_MAX = 2 };
 
 typedef struct {
@@ -651,6 +651,12 @@ static void rebuild_list(rule_t *r) {
         uint32_t o = g_ptr[i];
         if (r->target == TGT_ENEMIES) {
             if (o == player) continue;
+            /* placed / spawned actors live in a Level; archetypes and templates in packages */
+            int64_t oi = index_of(g_outer[i]);
+            if (oi < 0) continue;
+            int64_t oc = class_idx((uint32_t)oi);
+            char ocn[72];
+            if (oc < 0 || obj_name_i((uint32_t)oc, ocn, sizeof(ocn)) <= 0 || strcmp(ocn, "Level") != 0) continue;
             float hp = read_prop(o, &cprop[ci]);
             if (!isfinite(hp) || hp <= 0) continue;          /* dead or not spawned yet */
         }
@@ -784,14 +790,16 @@ int ue3_set_rule_ex(int slot, int on, int target, const char *prop, const char *
  * The orb wallet is not a plainly named property, so the player types the number shown on
  * screen and only those objects are searched for an int with that value. A second call with
  * refine=1 keeps the hits that now hold the new value. */
-#define MAX_VHITS 256
+#define MAX_VHITS 4096
 static uint32_t g_vobj[MAX_VHITS], g_voff[MAX_VHITS];
+static uint8_t  g_vtype[MAX_VHITS];          /* 1 int, 2 float */
 static int g_vn = 0;
 
 static int state_class(int64_t ci) {
     static const char *pat = "*Profile*|*Save*|*Progress*|*Inventory*|*Stats*|*Wallet*|*PlayerController*"
                              "|*GameInfo*|*PlayerReplicationInfo*|*Shop*|*Store*|*Upgrade*|*Pickup*System*"
-                             "|*Currency*|*Economy*|*Persistent*|!*HUD*|!*Movie*|!*Seq*|!*Template*";
+                             "|*Currency*|*Economy*|*Persistent*|*Pawn_Dante*|*Pawn_Vergil*|*Pawn_Player*"
+                             "|!*HUD*|!*Movie*|!*Seq*|!*Template*";
     for (int depth = 0; ci >= 0 && depth < 64; depth++) {
         char b[72];
         if (obj_name_i((uint32_t)ci, b, sizeof(b)) > 0 && pat_match(pat, b)) return 1;
@@ -800,8 +808,18 @@ static int state_class(int64_t ci) {
     return 0;
 }
 
-/* Bytes an instance of class ci really uses: the end of its last property (plus a margin for
- * struct/array properties), so a scan never runs into the next object in memory. */
+/* Any live game object that can hold gameplay state (not metadata, UI or effects). */
+static int any_game_class(int64_t ci) {
+    static const char *skip = "*Property|Function|Class|State|ScriptStruct|Enum|Const|Package|*Movie*|*HUD*"
+                              "|*GFx*|*Seq*|*Particle*|*Material*|*Texture*|*Mesh*|*Sound*|*Anim*|*Font*"
+                              "|*Component|*Model*|*Level*|*Template*|*Def|*Parameters*|*Param";
+    char b[72];
+    if (obj_name_i((uint32_t)ci, b, sizeof(b)) <= 0) return 0;
+    return !pat_match(skip, b);
+}
+
+/* Bytes an instance of class ci really uses: the end of its last property plus a margin for
+ * struct / array / native members, so a scan never runs far into the next object. */
 static uint32_t class_extent(int64_t ci) {
     uint32_t ext = 0x40;
     for (int depth = 0; ci >= 0 && depth < 64; depth++) {
@@ -813,10 +831,52 @@ static uint32_t class_extent(int64_t ci) {
         }
         ci = index_of(r32(g_ptr[ci] + L.off_super));
     }
-    ext += 0x100;          /* struct / array / native members after the last declared field */
+    ext += 0x100;
     return ext > 0x4000 ? 0x4000 : ext;
 }
 
+static int value_hit(uint32_t w, int value) {
+    if ((int32_t)w == value) return 1;
+    float f;
+    memcpy(&f, &w, 4);
+    if (value != 0 && f == (float)value) return 2;
+    return 0;
+}
+
+static void scan_objects(int value, int broad) {
+    int8_t *verdict = (int8_t *)malloc(g_n);
+    uint32_t *buf = (uint32_t *)malloc(0x4000);
+    uint16_t *ext = (uint16_t *)calloc(g_n, sizeof(uint16_t));
+    if (verdict && buf && ext) {
+        memset(verdict, -1, g_n);
+        for (uint32_t i = 0; i < g_n && g_vn < MAX_VHITS; i++) {
+            int64_t ci = class_idx(i);
+            if (ci < 0) continue;
+            if (verdict[ci] < 0) {
+                verdict[ci] = (int8_t)(broad ? any_game_class(ci) : state_class(ci));
+                if (verdict[ci]) ext[ci] = (uint16_t)(class_extent(ci) - 1);
+            }
+            if (!verdict[ci] || is_default_i(i)) continue;
+            uint32_t size = (uint32_t)ext[ci] + 1u;
+            for (uint32_t off = 0; off < size; off += 0x400) {
+                uint32_t chunk = size - off < 0x400 ? ((size - off + 3u) & ~3u) : 0x400;
+                if (tr_read(g_ptr[i] + off, buf + off / 4, chunk) != 0) break;
+                for (uint32_t w = off / 4; w < (off + chunk) / 4 && g_vn < MAX_VHITS; w++) {
+                    if (w * 4 < 0x40) continue;                  /* object header */
+                    int t = value_hit(buf[w], value);
+                    if (t) { g_vobj[g_vn] = g_ptr[i]; g_voff[g_vn] = w * 4; g_vtype[g_vn] = (uint8_t)t; g_vn++; }
+                }
+            }
+        }
+    }
+    free(verdict);
+    free(buf);
+    free(ext);
+}
+
+/* Orb wallet search: the player types the number on screen. First the game-state objects
+ * (profile, shop, player…), and if nothing matches there, every live gameplay object.
+ * Ints and floats are both checked. refine=1 keeps the hits that now hold the new value. */
 int ue3_value_scan(int value, int refine) {
     pthread_mutex_lock(&g_umu);
     int ret = -1;
@@ -826,39 +886,15 @@ int ue3_value_scan(int value, int refine) {
             int k = 0;
             for (int i = 0; i < g_vn; i++) {
                 if (index_of(g_vobj[i]) < 0) continue;
-                if ((int32_t)r32(g_vobj[i] + g_voff[i]) == value) { g_vobj[k] = g_vobj[i]; g_voff[k] = g_voff[i]; k++; }
+                if (value_hit(r32(g_vobj[i] + g_voff[i]), value) == g_vtype[i]) {
+                    g_vobj[k] = g_vobj[i]; g_voff[k] = g_voff[i]; g_vtype[k] = g_vtype[i]; k++;
+                }
             }
             g_vn = k;
         } else {
             g_vn = 0;
-            int8_t *verdict = (int8_t *)malloc(g_n);
-            uint32_t *buf = (uint32_t *)malloc(0x4000);
-            uint16_t *ext = (uint16_t *)calloc(g_n, sizeof(uint16_t));
-            if (verdict && buf && ext) {
-                memset(verdict, -1, g_n);
-                for (uint32_t i = 0; i < g_n && g_vn < MAX_VHITS; i++) {
-                    int64_t ci = class_idx(i);
-                    if (ci < 0) continue;
-                    if (verdict[ci] < 0) {
-                        verdict[ci] = (int8_t)state_class(ci);
-                        if (verdict[ci]) ext[ci] = (uint16_t)(class_extent(ci) - 1);
-                    }
-                    if (!verdict[ci] || is_default_i(i)) continue;
-                    uint32_t size = (uint32_t)ext[ci] + 1u;
-                    /* read the object in 1 KB steps until a page is not readable */
-                    for (uint32_t off = 0; off < size; off += 0x400) {
-                        uint32_t chunk = size - off < 0x400 ? ((size - off + 3u) & ~3u) : 0x400;
-                        if (tr_read(g_ptr[i] + off, buf + off / 4, chunk) != 0) break;
-                        for (uint32_t w = off / 4; w < (off + chunk) / 4 && g_vn < MAX_VHITS; w++) {
-                            if (w * 4 < 0x40) continue;                  /* object header */
-                            if ((int32_t)buf[w] == value) { g_vobj[g_vn] = g_ptr[i]; g_voff[g_vn] = w * 4; g_vn++; }
-                        }
-                    }
-                }
-            }
-            free(verdict);
-            free(buf);
-            free(ext);
+            scan_objects(value, 0);
+            if (g_vn == 0) scan_objects(value, 1);
         }
         ret = g_vn;
     }
@@ -882,7 +918,7 @@ int ue3_value_lock(int slot, float value) {
         for (int i = 0; i < g_vn; i++) {
             r->obj[i] = g_vobj[i];
             r->lp[i].off = g_voff[i];
-            r->lp[i].type = 1;
+            r->lp[i].type = g_vtype[i];
         }
         r->n = g_vn;
         snprintf(r->status, sizeof(r->status), "starting…");

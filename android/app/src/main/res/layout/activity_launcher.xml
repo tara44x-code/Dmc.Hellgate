@@ -19,6 +19,13 @@
         android:layout_height="match_parent"
         android:visibility="gone" />
 
+    <!-- Layer 1b: Dmc.Hellgate start-up video shown instead of the UE3 splash picture -->
+    <org.dmcrecomp.port.LoopingVideoView
+        android:id="@+id/splashVideo"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:visibility="gone" />
+
     <!-- Layer 2: Launcher (opaque, sits over the idle Vulkan surface) -->
     <FrameLayout
         android:id="@+id/launcherContainer"
@@ -544,6 +551,29 @@
                                 <TextView
                                     style="@style/LauncherFieldLabel"
                                     android:text="@string/advanced_gfx_hint" />
+
+                                <TextView
+                                    style="@style/LauncherFieldLabel"
+                                    android:layout_marginTop="10dp"
+                                    android:text="@string/label_screen_mode" />
+
+                                <Spinner
+                                    android:id="@+id/spnScreenMode"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="46dp"
+                                    android:background="@drawable/bg_neon_button"
+                                    android:popupBackground="@color/bg_panel" />
+
+                                <CheckBox
+                                    android:id="@+id/chkSplashVideo"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginTop="6dp"
+                                    android:checked="true"
+                                    android:minHeight="44dp"
+                                    android:text="@string/chk_splash_video"
+                                    android:textColor="@color/text_primary"
+                                    android:textSize="13sp" />
 
                                 <TextView
                                     style="@style/LauncherFieldLabel"

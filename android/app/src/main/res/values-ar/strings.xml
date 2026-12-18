@@ -111,4 +111,7 @@
     <string name="hud_edit_saved">انحفظت أماكن الأزرار</string>
     <string name="slow_on">الإبطاء شغّال</string>
     <string name="slow_off">السرعة طبيعية</string>
+    <string name="label_screen_mode">الشاشة</string>
+    <string name="chk_splash_video">فيديو البداية بدل صورة Unreal 🎬</string>
+    <string name="screen_mode_full">كامل الشاشة (حسب الجهاز)</string>
 </resources>

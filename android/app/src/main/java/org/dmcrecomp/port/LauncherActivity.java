@@ -245,7 +245,9 @@ public class LauncherActivity extends Activity
     private CheckBox chkHideWithController;
     private CheckBox chkAdpf, chkHighRefresh;
     private PerfHints perfHints;
-    private Spinner spnResolution, spnShadows, spnTextures, spnAniso, spnPostFx, spnCloth;
+    private Spinner spnResolution, spnShadows, spnTextures, spnAniso, spnPostFx, spnCloth, spnScreenMode;
+    private LoopingVideoView splashVideo;
+    private CheckBox chkSplashVideo;
     private static final int[] RES_HEIGHTS = { 0, 540, 630, 720, 810, 900, 1008, 1080 };
     private int hudStyle = 0;
     private boolean l3Down = false, r3Down = false;
@@ -1284,6 +1286,7 @@ public class LauncherActivity extends Activity
          * caps the height at the preset target, so High (1080) + a panel scaled to the chosen
          * height gives exactly that resolution, while the quality settings still follow the
          * preset chosen above (written by ConfigGenerator + overrides). */
+        applyScreenMode();
         int enginePreset = preset, launchW = panelWidth, launchH = panelHeight;
         int customH = customRenderHeight();
         if (customH > 0) {
@@ -1375,6 +1378,7 @@ public class LauncherActivity extends Activity
                 returnToPortraitLauncher();
                 stopFpsOverlay(true);
                 splashSurfaceView.setVisibility(View.GONE);
+                showSplashVideo(false);
                 touchGamepadOverlay.setVisibility(View.GONE);
                 launcherContainer.setVisibility(View.VISIBLE);
                 txtEngineStatus.setText(message);
@@ -1384,6 +1388,7 @@ public class LauncherActivity extends Activity
                 launchBusy = false;
                 gameplayActive = true;
                 splashSurfaceView.setVisibility(View.GONE);
+                showSplashVideo(false);
                 launcherContainer.setVisibility(View.GONE);
                 if (themeVideo != null) themeVideo.pausePlayback();
                 touchGamepadOverlay.setVisibility(
@@ -1413,8 +1418,10 @@ public class LauncherActivity extends Activity
                 launcherContainer.setVisibility(View.GONE);
                 if (themeVideo != null) themeVideo.pausePlayback();
                 splashSurfaceView.setVisibility(View.VISIBLE);
+                showSplashVideo(true);
             } else {
                 splashSurfaceView.setVisibility(View.GONE);
+                showSplashVideo(false);
                 if (!gameplayActive) {
                     launcherContainer.setVisibility(View.VISIBLE);
                 }
@@ -1628,6 +1635,12 @@ public class LauncherActivity extends Activity
         spnPostFx = setupPrefSpinner(R.id.spnPostFx, "gfx_postfx",
                 new String[] { "Auto", "All on", "No motion blur", "All off" });
         spnCloth = setupPrefSpinner(R.id.spnCloth, "gfx_cloth", new String[] { "Auto", "On", "Off" });
+        spnScreenMode = setupPrefSpinner(R.id.spnScreenMode, "screen_mode", new String[] {
+                getString(R.string.screen_mode_full), "16:9", "4:3" });
+        chkSplashVideo = findViewById(R.id.chkSplashVideo);
+        chkSplashVideo.setChecked(sp.getBoolean("splash_video", true));
+        chkSplashVideo.setOnCheckedChangeListener((b, on) -> sp.edit().putBoolean("splash_video", on).apply());
+        splashVideo = findViewById(R.id.splashVideo);
 
         /* ---- language ---- */
         final String[] langCodes = { "system", "en", "ar" };
@@ -1792,6 +1805,46 @@ public class LauncherActivity extends Activity
         }
         if (!gameplayActive) touchGamepadOverlay.setVisibility(View.GONE);
         return true;
+    }
+
+    /** Dmc.Hellgate start-up video over the engine's Splash.bmp while the game loads. */
+    private void showSplashVideo(boolean on) {
+        if (splashVideo == null) return;
+        if (on && chkSplashVideo != null && chkSplashVideo.isChecked()) {
+            splashVideo.setVolume(1f);
+            splashVideo.setVisibility(View.VISIBLE);
+            splashVideo.setVideoResource(R.raw.hellgate_splash);
+            splashVideo.restart();
+        } else if (splashVideo.getVisibility() == View.VISIBLE) {
+            splashVideo.pausePlayback();
+            splashVideo.setVisibility(View.GONE);
+        }
+    }
+
+    /** Screen option: fill the whole panel (default) or keep 16:9 / 4:3 with black side bars. */
+    private void applyScreenMode() {
+        DisplayMetrics dm = new DisplayMetrics();
+        getWindowManager().getDefaultDisplay().getRealMetrics(dm);
+        int w = Math.max(dm.widthPixels, dm.heightPixels);
+        int h = Math.max(1, Math.min(dm.widthPixels, dm.heightPixels));
+        int mode = spnScreenMode == null ? 0 : spnScreenMode.getSelectedItemPosition();
+        int bw = w, bh = h;
+        if (mode == 1 || mode == 2) {
+            float aspect = mode == 1 ? 16f / 9f : 4f / 3f;
+            bw = Math.round(h * aspect);
+            if (bw > w) { bw = w; bh = Math.round(w / aspect); }
+            bw &= ~1;
+            bh &= ~1;
+        }
+        for (View v : new View[] { vulkanSurfaceView, splashSurfaceView }) {
+            if (v == null) continue;
+            FrameLayout.LayoutParams lp = (mode == 0)
+                    ? new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+                    : new FrameLayout.LayoutParams(bw, bh, Gravity.CENTER);
+            v.setLayoutParams(lp);
+        }
+        panelWidth = Math.max(bw, 2);
+        panelHeight = Math.max(bh, 2);
     }
 
     private Spinner setupPrefSpinner(int id, final String key, String[] items) {
@@ -2176,7 +2229,7 @@ public class LauncherActivity extends Activity
             panelHeight = Math.min(w, h);
         }
         int preset = selectedGraphicsPreset();
-        int[] render = ConfigGenerator.computeRenderSize(preset, panelWidth, panelHeight);
+        int[] render = effectiveRenderSize(preset);
         holder.setFixedSize(render[0], render[1]);
         surfaceWidth  = render[0];
         surfaceHeight = render[1];
