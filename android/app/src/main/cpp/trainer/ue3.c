@@ -539,6 +539,9 @@ static void refresh_targets(void) {
             if (index_of(pri) >= 0) g_tgt[TGT_PRI] = pri;
         }
         if (!g_tgt[TGT_PAWN]) g_tgt[TGT_PAWN] = find_pawn_of(pc);
+        /* DmC: the player is a DVPawn_Dante (DVPawn_Vergil in Vergil's Downfall) */
+        if (!g_tgt[TGT_PAWN]) g_tgt[TGT_PAWN] = first_instance("DVPawn_Dante");
+        if (!g_tgt[TGT_PAWN]) g_tgt[TGT_PAWN] = first_instance("DVPawn_Vergil");
     }
     g_tgt[TGT_WORLD] = first_instance("WorldInfo");
 }
@@ -596,8 +599,29 @@ static int name_of_obj(uint32_t obj, char *b, int cap) {
 
 /* Rebuilds a list rule's objects. Enemies: live Pawns (not the player's, not dead).
  * Search: live objects whose class chain has a numeric property matching r->prop. */
+static int class_chain_matches(int64_t ci, const char *pat) {
+    for (int depth = 0; ci >= 0 && depth < 64; depth++) {
+        char b[72];
+        if (obj_name_i((uint32_t)ci, b, sizeof(b)) > 0 && pat_match(pat, b)) return 1;
+        ci = index_of(r32(g_ptr[ci] + L.off_super));
+    }
+    return 0;
+}
+
 static void rebuild_list(rule_t *r) {
     r->n = 0;
+    /* optional class filter: prop = "@<class pattern>@<property pattern>" */
+    char clspat[96] = "";
+    const char *prop = r->prop;
+    if (prop[0] == '@') {
+        const char *e = strchr(prop + 1, '@');
+        if (!e) return;
+        size_t n = (size_t)(e - prop - 1);
+        if (n >= sizeof(clspat)) n = sizeof(clspat) - 1;
+        memcpy(clspat, prop + 1, n);
+        clspat[n] = 0;
+        prop = e + 1;
+    }
     int64_t nPawn = name_index("Pawn");
     int8_t *verdict = (int8_t *)malloc(g_n);
     if (!verdict) return;
@@ -612,12 +636,13 @@ static void rebuild_list(rule_t *r) {
         if (verdict[ci] < 0) {
             int ok = 1;
             if (r->target == TGT_ENEMIES) ok = (nPawn >= 0) && class_chain_has(ci, nPawn);
-            if (ok && r->mode == MODE_KEEP_MAX && is_pattern(r->prop)) {
+            if (ok && clspat[0]) ok = class_chain_matches(ci, clspat);
+            if (ok && r->mode == MODE_KEEP_MAX && is_pattern(prop)) {
                 int hs = 0;
-                ok = resolve_pair(g_ptr[i], r->prop, r->src, &cprop[ci], &csrc[ci], &hs) == 0;
+                ok = resolve_pair(g_ptr[i], prop, r->src, &cprop[ci], &csrc[ci], &hs) == 0;
                 if (!hs) csrc[ci].type = 0;
             } else if (ok) {
-                ok = resolve_prop(g_ptr[i], r->prop, &cprop[ci]) == 0;
+                ok = resolve_prop(g_ptr[i], prop, &cprop[ci]) == 0;
                 if (ok && r->src[0] && resolve_prop(g_ptr[i], r->src, &csrc[ci]) != 0) csrc[ci].type = 0;
             }
             verdict[ci] = (int8_t)ok;

@@ -402,9 +402,15 @@ public class TrainerPanel extends FrameLayout {
             + "|!*Scale*|!*Duration*|!*Delay*|!*Token*|!*Victim*|!*Health*|!*Tutorial*|!*Mode*|!*Bonus*"
             + "|!*Threshold*|!*Enabled*|!*Allowed*|!*Unlock*|!*Count*";
     /** DmC keeps the live health in m_fCurrentHealth / m_TotalHealth; engine Health is a fallback. */
-    private static final String HP_PATTERN = "m_fCurrentHealth|*CurrentHealth*|Health"
-            + "|!*Max*|!*Total*|!*Bonus*|!*Threshold*|!*Scale*|!*Regen*|!*Received*|!*Item*";
-    private static final String HP_MAX = "m_TotalHealth|*TotalHealth*|HealthMax|m_fMaxHealth";
+    /* From the engine report: Dante is DVPawn_Dante with m_Health / m_MaxHealth; enemies and
+     * lost souls use m_fCurrentHealth / m_TotalHealth; engine Health is the last fallback. */
+    private static final String HP_PATTERN = "m_Health|m_fCurrentHealth|*CurrentHealth*|Health"
+            + "|!*Max*|!*Total*|!*Old*|!*Bonus*|!*Threshold*|!*Scale*|!*Regen*|!*Received*|!*Item*";
+    private static final String HP_MAX = "m_MaxHealth|m_TotalHealth|*TotalHealth*|HealthMax|m_fMaxHealth";
+    /* Devil Trigger lives in a DVTriggerComponent next to m_MaxTriggerPoints (1800). */
+    private static final String DT_COMPONENT = "@*TriggerComponent|!*Def*@*TriggerPoints*"
+            + "|!*Max*|!*Base*|!*Extra*|!*Unlock*|!*Cost*|!*Earned*|!*Scale*";
+    private static final String DT_COMPONENT_MAX = "m_MaxTriggerPoints|*MaxTriggerPoints*";
     private static final String DT_MAX = "Max*DevilTrigger*|*DevilTrigger*Max*|Max*DT*|*DT*Max*";
     /** Red orb wallet; stats counters (received/used/pickups) and pickup values are left alone. */
     private static final String ORB_PATTERN =
@@ -431,10 +437,10 @@ public class TrainerPanel extends FrameLayout {
 
     private static void setDT(boolean on) {
         smartDT = on;
-        /* the gauge can live on the pawn or on the controller: watch both */
-        NativeEngineBridge.nativeUe3SetRuleEx(R_DT, on, NativeEngineBridge.UE3_PAWN, DT_PATTERN, DT_MAX, 0f,
-                NativeEngineBridge.UE3_MODE_KEEP_MAX);
-        NativeEngineBridge.nativeUe3SetRuleEx(R_DT2, on, NativeEngineBridge.UE3_CONTROLLER, DT_PATTERN, DT_MAX, 0f,
+        /* main: the trigger component; backup: a DT value on the pawn itself */
+        NativeEngineBridge.nativeUe3SetRuleEx(R_DT, on, NativeEngineBridge.UE3_SEARCH, DT_COMPONENT, DT_COMPONENT_MAX,
+                0f, NativeEngineBridge.UE3_MODE_KEEP_MAX);
+        NativeEngineBridge.nativeUe3SetRuleEx(R_DT2, on, NativeEngineBridge.UE3_PAWN, DT_PATTERN, DT_MAX, 0f,
                 NativeEngineBridge.UE3_MODE_KEEP_MAX);
     }
 
