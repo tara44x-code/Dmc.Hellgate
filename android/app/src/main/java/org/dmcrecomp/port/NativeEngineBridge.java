@@ -147,6 +147,13 @@ public class NativeEngineBridge {
     /** Keeps target.prop = target.src (if src is not null) or = value, every 100 ms. */
     public static native boolean nativeUe3SetRule(int slot, boolean on, int target, String prop, String src, float value);
     public static native boolean nativeUe3WriteOnce(int target, String prop, float value);
+    public static final int UE3_ENEMIES = 4, UE3_SEARCH = 5;
+    public static final int UE3_MODE_SET = 0, UE3_MODE_KEEP_MAX = 1, UE3_MODE_CLAMP_MAX = 2;
+    /** Like nativeUe3SetRule; prop/src may be patterns ("*Orb*|!*Used*"), with a mode. */
+    public static native boolean nativeUe3SetRuleEx(int slot, boolean on, int target, String prop, String src,
+                                                    float value, int mode);
+    /** What a rule found, e.g. "OK = 1000" or "searching…". */
+    public static native String nativeUe3RuleStatus(int slot);
     /** Calibration result plus the interesting properties of the player objects. */
     public static native String nativeUe3Report();
 

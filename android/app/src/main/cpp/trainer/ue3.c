@@ -292,8 +292,109 @@ static int prop_type(uint32_t i) {
     return 0;
 }
 
-/* Property <name> declared on the class of object <obj> or any super class. */
+/* ------------------------------------------------------------------ name patterns
+ * "A|B|!C": matches if any positive alternative matches and no "!" alternative does.
+ * '*' is a wildcard, comparison ignores case. A pattern without '*', '|' or '!' is an exact
+ * (case-sensitive) engine name and takes the fast FName path. */
+static int is_pattern(const char *s) { return strpbrk(s, "*|!") != NULL; }
+
+static int glob_ci(const char *p, const char *pe, const char *n) {
+    while (p < pe) {
+        if (*p == '*') {
+            p++;
+            if (p == pe) return 1;
+            for (; *n; n++) if (glob_ci(p, pe, n)) return 1;
+            return 0;
+        }
+        if (!*n) return 0;
+        char a = *p, b = *n;
+        if (a >= 'A' && a <= 'Z') a = (char)(a + 32);
+        if (b >= 'A' && b <= 'Z') b = (char)(b + 32);
+        if (a != b) return 0;
+        p++; n++;
+    }
+    return *n == 0;
+}
+
+static int pat_match(const char *pat, const char *name) {
+    int pos = 0;
+    const char *a = pat;
+    while (*a) {
+        const char *e = strchr(a, '|');
+        if (!e) e = a + strlen(a);
+        if (*a == '!') {
+            if (glob_ci(a + 1, e, name)) return 0;
+        } else if (!pos && glob_ci(a, e, name)) {
+            pos = 1;
+        }
+        a = (*e == '|') ? e + 1 : e;
+    }
+    return pos;
+}
+
+static int resolve_prop_exact(uint32_t obj, const char *name, prop_t *out);
+
+/* Property <name> (or first numeric property matching a pattern) on obj's class chain. */
 static int resolve_prop(uint32_t obj, const char *name, prop_t *out) {
+    if (!is_pattern(name)) return resolve_prop_exact(obj, name, out);
+    int64_t oi = index_of(obj);
+    if (oi < 0) return -1;
+    int64_t ci = class_idx((uint32_t)oi);
+    for (int depth = 0; ci >= 0 && depth < 64; depth++) {
+        uint32_t cptr = g_ptr[ci];
+        for (uint32_t i = 0; i < g_n; i++) {
+            if (g_outer[i] != cptr) continue;
+            int t = prop_type(i);
+            if (t < 1 || t > 3) continue;
+            char b[72];
+            if (obj_name_i(i, b, sizeof(b)) <= 0 || !pat_match(name, b)) continue;
+            uint32_t off = r32(g_ptr[i] + L.off_poff);
+            if (off == 0 || off >= 0x10000) continue;
+            out->off = off;
+            out->type = t;
+            return 0;
+        }
+        ci = index_of(r32(cptr + L.off_super));
+    }
+    return -1;
+}
+
+/* For "fill to max" rules: among the numeric properties matching <pat>, prefer one that has a
+ * partner named Max<Name> or <Name>Max (e.g. DevilTriggerPoints + MaxDevilTriggerPoints).
+ * Falls back to the first match and the <srcpat> property. Returns 0 if <out> was found. */
+static int resolve_pair(uint32_t obj, const char *pat, const char *srcpat, prop_t *out, prop_t *src, int *have_src) {
+    *have_src = 0;
+    int64_t oi = index_of(obj);
+    if (oi < 0) return -1;
+    int found = 0;
+    prop_t first = { 0, 0 };
+    int64_t ci = class_idx((uint32_t)oi);
+    for (int depth = 0; ci >= 0 && depth < 64; depth++) {
+        uint32_t cptr = g_ptr[ci];
+        for (uint32_t i = 0; i < g_n; i++) {
+            if (g_outer[i] != cptr) continue;
+            int t = prop_type(i);
+            if (t < 1 || t > 3) continue;
+            char b[72];
+            if (obj_name_i(i, b, sizeof(b)) <= 0 || !pat_match(pat, b)) continue;
+            uint32_t off = r32(g_ptr[i] + L.off_poff);
+            if (off == 0 || off >= 0x10000) continue;
+            prop_t cand = { off, t };
+            if (!found) { first = cand; found = 1; }
+            char mp[320];
+            snprintf(mp, sizeof(mp), "Max%s|%sMax|Max_%s|%s_Max", b, b, b, b);
+            prop_t m;
+            if (resolve_prop(obj, mp, &m) == 0) { *out = cand; *src = m; *have_src = 1; return 0; }
+        }
+        ci = index_of(r32(cptr + L.off_super));
+    }
+    if (!found) return -1;
+    *out = first;
+    if (srcpat && srcpat[0] && resolve_prop(obj, srcpat, src) == 0) *have_src = 1;
+    return 0;
+}
+
+static int resolve_prop_exact(uint32_t obj, const char *name, prop_t *out) {
     int64_t oi = index_of(obj), want = name_index(name);
     if (oi < 0 || want < 0) return -1;
     int64_t ci = class_idx((uint32_t)oi);
@@ -337,7 +438,10 @@ static uint32_t first_instance(const char *cls) {
 
 /* ------------------------------------------------------------------ targets */
 
-enum { TGT_PAWN = 0, TGT_CONTROLLER = 1, TGT_PRI = 2, TGT_WORLD = 3, TGT_COUNT };
+enum { TGT_PAWN = 0, TGT_CONTROLLER = 1, TGT_PRI = 2, TGT_WORLD = 3,
+       TGT_ENEMIES = 4,   /* every live Pawn except the player's */
+       TGT_SEARCH = 5,    /* every live object whose class has a property matching the rule */
+       TGT_COUNT };
 static uint32_t g_tgt[TGT_COUNT];
 
 static void refresh_targets(void) {
@@ -363,14 +467,25 @@ static void refresh_targets(void) {
 /* ------------------------------------------------------------------ rules */
 
 #define MAX_RULES 16
+#define MAX_LIST  64
+enum { MODE_SET = 0, MODE_KEEP_MAX = 1, MODE_CLAMP_MAX = 2 };
+
 typedef struct {
-    int used, target;
-    char prop[64];
-    char src[64];
+    int used, target, mode;
+    char prop[192];
+    char src[128];
     float value;
+    /* single-object targets */
     uint32_t cached_obj;
     prop_t p, ps;
     int have_p, have_ps;
+    /* list targets (enemies / search) */
+    int n;
+    uint32_t obj[MAX_LIST];
+    prop_t lp[MAX_LIST], lps[MAX_LIST];
+    char have_lps[MAX_LIST];
+    float best[MAX_LIST];
+    char status[160];
 } rule_t;
 
 static rule_t g_rules[MAX_RULES];
@@ -395,6 +510,94 @@ static float read_prop(uint32_t obj, const prop_t *p) {
     return NAN;
 }
 
+static int name_of_obj(uint32_t obj, char *b, int cap) {
+    int64_t i = index_of(obj);
+    return i >= 0 ? obj_name_i((uint32_t)i, b, cap) : -1;
+}
+
+/* Rebuilds a list rule's objects. Enemies: live Pawns (not the player's, not dead).
+ * Search: live objects whose class chain has a numeric property matching r->prop. */
+static void rebuild_list(rule_t *r) {
+    r->n = 0;
+    int64_t nPawn = name_index("Pawn");
+    int8_t *verdict = (int8_t *)malloc(g_n);
+    if (!verdict) return;
+    memset(verdict, -1, g_n);
+    prop_t *cprop = (prop_t *)calloc(g_n, sizeof(prop_t));     /* per class: matched prop */
+    prop_t *csrc = (prop_t *)calloc(g_n, sizeof(prop_t));
+    if (!cprop || !csrc) { free(verdict); free(cprop); free(csrc); return; }
+    uint32_t player = g_tgt[TGT_PAWN];
+    for (uint32_t i = 0; i < g_n && r->n < MAX_LIST; i++) {
+        int64_t ci = class_idx(i);
+        if (ci < 0) continue;
+        if (verdict[ci] < 0) {
+            int ok = 1;
+            if (r->target == TGT_ENEMIES) ok = (nPawn >= 0) && class_chain_has(ci, nPawn);
+            if (ok && r->mode == MODE_KEEP_MAX && is_pattern(r->prop)) {
+                int hs = 0;
+                ok = resolve_pair(g_ptr[i], r->prop, r->src, &cprop[ci], &csrc[ci], &hs) == 0;
+                if (!hs) csrc[ci].type = 0;
+            } else if (ok) {
+                ok = resolve_prop(g_ptr[i], r->prop, &cprop[ci]) == 0;
+                if (ok && r->src[0] && resolve_prop(g_ptr[i], r->src, &csrc[ci]) != 0) csrc[ci].type = 0;
+            }
+            verdict[ci] = (int8_t)ok;
+        }
+        if (!verdict[ci] || is_default_i(i)) continue;
+        uint32_t o = g_ptr[i];
+        if (r->target == TGT_ENEMIES) {
+            if (o == player) continue;
+            float hp = read_prop(o, &cprop[ci]);
+            if (!isfinite(hp) || hp <= 0) continue;          /* dead or not spawned yet */
+        }
+        int k = r->n++;
+        r->obj[k] = o;
+        r->lp[k] = cprop[ci];
+        r->lps[k] = csrc[ci];
+        r->have_lps[k] = (char)(csrc[ci].type >= 1 && csrc[ci].type <= 3);
+        r->best[k] = read_prop(o, &cprop[ci]);
+    }
+    free(verdict); free(cprop); free(csrc);
+}
+
+static void apply_value(rule_t *r, uint32_t obj, const prop_t *p, const prop_t *ps, int have_ps, float *best) {
+    float cur = read_prop(obj, p);
+    if (!isfinite(cur)) return;
+    float v;
+    if (have_ps) {
+        v = read_prop(obj, ps);
+        if (!isfinite(v) || v <= 0) return;
+    } else {
+        v = r->value;
+    }
+    switch (r->mode) {
+        case MODE_KEEP_MAX:
+            if (have_ps) { if (cur < v) write_prop(obj, p, v); break; }
+            if (!isfinite(*best) || cur > *best) *best = cur;
+            if (cur < *best && *best > 0) write_prop(obj, p, *best);
+            break;
+        case MODE_CLAMP_MAX:
+            if (cur > v) write_prop(obj, p, v);
+            break;
+        default:
+            if (cur != v) write_prop(obj, p, v);
+            break;
+    }
+}
+
+static void rule_status(rule_t *r) {
+    if (r->target == TGT_ENEMIES || r->target == TGT_SEARCH) {
+        if (r->n == 0) { snprintf(r->status, sizeof(r->status), "searching…"); return; }
+        char on[48] = "?";
+        name_of_obj(r->obj[0], on, sizeof(on));
+        snprintf(r->status, sizeof(r->status), "OK %d obj · %s = %g", r->n, on, read_prop(r->obj[0], &r->lp[0]));
+        return;
+    }
+    if (!g_tgt[r->target]) { snprintf(r->status, sizeof(r->status), "waiting for player…"); return; }
+    if (!r->have_p) { snprintf(r->status, sizeof(r->status), "not found: %.60s", r->prop); return; }
+    snprintf(r->status, sizeof(r->status), "OK = %g", read_prop(g_tgt[r->target], &r->p));
+}
+
 static void *rule_thread(void *arg) {
     (void)arg;
     setpriority(PRIO_PROCESS, 0, 10);
@@ -402,28 +605,38 @@ static void *rule_thread(void *arg) {
     struct timespec ts = { 0, 100 * 1000 * 1000 };
     for (;;) {
         pthread_mutex_lock(&g_umu);
-        int any = 0;
-        for (int i = 0; i < MAX_RULES; i++) any |= g_rules[i].used;
+        int any = 0, lists = 0;
+        for (int i = 0; i < MAX_RULES; i++) {
+            any |= g_rules[i].used;
+            if (g_rules[i].used && g_rules[i].target >= TGT_ENEMIES) lists = 1;
+        }
         if (any && calibrate() == 0) {
-            if ((tick++ % 20u) == 0) refresh_targets();              /* every 2 s */
+            int t = (int)(tick++ % 30u);
+            if (t == 0 && lists) take_snapshot(1);                    /* new enemies: every 3 s */
+            if (t % 20 == 0 || t == 0) refresh_targets();             /* player pawn: ~2 s */
             for (int i = 0; i < MAX_RULES; i++) {
                 rule_t *r = &g_rules[i];
                 if (!r->used) continue;
-                uint32_t obj = g_tgt[r->target];
-                if (!obj) continue;
-                if (obj != r->cached_obj) {
-                    r->cached_obj = obj;
-                    r->have_p = resolve_prop(obj, r->prop, &r->p) == 0;
-                    r->have_ps = r->src[0] && resolve_prop(obj, r->src, &r->ps) == 0;
+                if (r->target == TGT_ENEMIES || r->target == TGT_SEARCH) {
+                    if (t == 0 || (r->n == 0 && t % 10 == 0)) rebuild_list(r);
+                    for (int k = 0; k < r->n; k++) apply_value(r, r->obj[k], &r->lp[k], &r->lps[k], r->have_lps[k], &r->best[k]);
+                } else {
+                    uint32_t obj = g_tgt[r->target];
+                    if (obj && obj != r->cached_obj) {
+                        r->cached_obj = obj;
+                        if (r->mode == MODE_KEEP_MAX && is_pattern(r->prop)) {
+                            r->have_p = resolve_pair(obj, r->prop, r->src, &r->p, &r->ps, &r->have_ps) == 0;
+                        } else {
+                            r->have_p = resolve_prop(obj, r->prop, &r->p) == 0;
+                            r->have_ps = r->src[0] && resolve_prop(obj, r->src, &r->ps) == 0;
+                        }
+                        r->best[0] = NAN;
+                    }
+                    if (obj && r->have_p && (!r->src[0] || r->have_ps || r->mode == MODE_KEEP_MAX)) {
+                        apply_value(r, obj, &r->p, &r->ps, r->have_ps, &r->best[0]);
+                    }
                 }
-                if (!r->have_p) continue;
-                float v = r->value;
-                if (r->src[0]) {
-                    if (!r->have_ps) continue;
-                    v = read_prop(obj, &r->ps);
-                    if (!isfinite(v) || v <= 0) continue;
-                }
-                write_prop(obj, &r->p, v);
+                if (t % 5 == 0) rule_status(r);
             }
         }
         pthread_mutex_unlock(&g_umu);
@@ -432,17 +645,20 @@ static void *rule_thread(void *arg) {
     return NULL;
 }
 
-int ue3_set_rule(int slot, int on, int target, const char *prop, const char *src, float value) {
+int ue3_set_rule_ex(int slot, int on, int target, const char *prop, const char *src, float value, int mode) {
     if (slot < 0 || slot >= MAX_RULES || target < 0 || target >= TGT_COUNT) return -1;
     pthread_mutex_lock(&g_umu);
     rule_t *r = &g_rules[slot];
     memset(r, 0, sizeof(*r));
+    snprintf(r->status, sizeof(r->status), on ? "starting…" : "off");
     if (on && prop && prop[0]) {
         r->used = 1;
         r->target = target;
+        r->mode = mode;
         snprintf(r->prop, sizeof(r->prop), "%s", prop);
         if (src) snprintf(r->src, sizeof(r->src), "%s", src);
         r->value = value;
+        r->best[0] = NAN;
     }
     if (!g_thread_started) {
         pthread_attr_t at;
@@ -455,9 +671,22 @@ int ue3_set_rule(int slot, int on, int target, const char *prop, const char *src
     return 0;
 }
 
+int ue3_set_rule(int slot, int on, int target, const char *prop, const char *src, float value) {
+    return ue3_set_rule_ex(slot, on, target, prop, src, value, MODE_SET);
+}
+
+/* Short text for the trainer panel: what a rule found (copied without taking the lock for long). */
+int ue3_rule_status(int slot, char *out, int cap) {
+    if (slot < 0 || slot >= MAX_RULES || !out || cap < 2) return -1;
+    pthread_mutex_lock(&g_umu);
+    snprintf(out, (size_t)cap, "%s", g_rules[slot].used ? g_rules[slot].status : "off");
+    pthread_mutex_unlock(&g_umu);
+    return 0;
+}
+
 /* Writes a property once (e.g. restore TimeDilation = 1 when slow motion is switched off). */
 int ue3_write_once(int target, const char *prop, float value) {
-    if (target < 0 || target >= TGT_COUNT || !prop) return -1;
+    if (target < 0 || target > TGT_WORLD || !prop) return -1;
     pthread_mutex_lock(&g_umu);
     int ok = -1;
     if (calibrate() == 0) {
@@ -513,6 +742,65 @@ static void report_object(char *out, size_t cap, size_t *len, const char *label,
     }
 }
 
+/* Every live object (any class) with a property named like orbs / devil trigger / upgrades. */
+static void report_global(char *out, size_t cap, size_t *len) {
+    static const char *pat = "*orb*|*devil*|*trigger*|*gauge*|*upgrade*|*skill*|*soul*|*health*|!*orbit*|!*sorb*";
+    *len += (size_t)snprintf(out + *len, cap - *len, "--- all objects ---\n");
+    /* pass 1: numeric properties whose name matches, grouped by owning class */
+    uint32_t *pi = (uint32_t *)malloc(4096 * sizeof(uint32_t));
+    if (!pi) return;
+    int np = 0;
+    for (uint32_t i = 0; i < g_n && np < 4096; i++) {
+        int t = prop_type(i);
+        if (t < 1 || t > 3) continue;
+        char b[72];
+        if (obj_name_i(i, b, sizeof(b)) <= 0 || !pat_match(pat, b)) continue;
+        pi[np++] = i;
+    }
+    /* pass 2: live instances, per class verdict cached */
+    int8_t *verdict = (int8_t *)malloc(g_n);
+    if (!verdict) { free(pi); return; }
+    memset(verdict, -1, g_n);
+    int lines = 0;
+    for (uint32_t i = 0; i < g_n && lines < 90 && *len < cap - 300; i++) {
+        int64_t ci = class_idx(i);
+        if (ci < 0) continue;
+        if (verdict[ci] == 0) continue;
+        if (is_default_i(i)) continue;
+        /* skip property / function / class objects themselves */
+        char cn[72] = "?";
+        if (obj_name_i((uint32_t)ci, cn, sizeof(cn)) <= 0) continue;
+        size_t cl = strlen(cn);
+        if ((cl > 8 && !strcmp(cn + cl - 8, "Property")) || !strcmp(cn, "Function") || !strcmp(cn, "Class")
+            || !strcmp(cn, "State") || !strcmp(cn, "ScriptStruct") || !strcmp(cn, "Enum") || !strcmp(cn, "Const")) {
+            verdict[ci] = 0;
+            continue;
+        }
+        int any = 0;
+        int64_t cc = ci;
+        for (int depth = 0; cc >= 0 && depth < 64 && lines < 90; depth++) {
+            uint32_t cptr = g_ptr[cc];
+            for (int k = 0; k < np && lines < 90; k++) {
+                if (g_outer[pi[k]] != cptr) continue;
+                any = 1;
+                prop_t p = { r32(g_ptr[pi[k]] + L.off_poff), prop_type(pi[k]) };
+                if (!p.off || p.off > 0x10000) continue;
+                float v = read_prop(g_ptr[i], &p);
+                if (!isfinite(v) || v == 0) continue;            /* zero = unused, keep the report short */
+                char on[72] = "?", pn[72] = "?";
+                obj_name_i(i, on, sizeof(on));
+                obj_name_i(pi[k], pn, sizeof(pn));
+                *len += (size_t)snprintf(out + *len, cap - *len, "%s(%s).%s = %g\n", on, cn, pn, v);
+                lines++;
+            }
+            cc = index_of(r32(cptr + L.off_super));
+        }
+        if (!any) verdict[ci] = 0;
+    }
+    free(verdict);
+    free(pi);
+}
+
 int ue3_report(char *out, int cap) {
     if (!out || cap < 64) return 0;
     size_t len = 0;
@@ -526,6 +814,7 @@ int ue3_report(char *out, int cap) {
         report_object(out, (size_t)cap, &len, "Controller", g_tgt[TGT_CONTROLLER]);
         report_object(out, (size_t)cap, &len, "PlayerReplicationInfo", g_tgt[TGT_PRI]);
         report_object(out, (size_t)cap, &len, "WorldInfo", g_tgt[TGT_WORLD]);
+        report_global(out, (size_t)cap, &len);
     }
     pthread_mutex_unlock(&g_umu);
     if (len >= (size_t)cap) len = (size_t)cap - 1;

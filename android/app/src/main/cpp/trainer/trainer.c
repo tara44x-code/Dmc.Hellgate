@@ -286,6 +286,16 @@ static void load_exe_exclusions(void) {
     g_excl[g_nexcl].start = 0x400000u;
     g_excl[g_nexcl].end = 0x400000u + ((size_of_headers + 0xFFFu) & ~0xFFFu);
     g_nexcl++;
+    /* The whole exe image: player values live in engine objects on the heap, while the exe's
+     * own globals are engine switches (editor mode, flags…). Writing one of those by mistake
+     * from a search result is how a game ends up in pruned editor code and aborts. */
+    uint32_t size_of_image;
+    memcpy(&size_of_image, pe + 24 + 56, 4);
+    if (size_of_image >= 0x1000 && size_of_image < 0x10000000u) {
+        g_excl[g_nexcl].start = 0x400000u;
+        g_excl[g_nexcl].end = 0x400000u + ((size_of_image + 0xFFFu) & ~0xFFFu);
+        g_nexcl++;
+    }
     const uint8_t *sec = pe + 24 + optsz;
     for (int i = 0; i < nsec && g_nexcl < MAX_EXCL; i++, sec += 40) {
         if (sec + 40 > h + sizeof(h)) break;
@@ -299,7 +309,7 @@ static void load_exe_exclusions(void) {
         g_excl[g_nexcl].end = 0x400000u + ((vaddr + vsize + 0xFFFu) & ~0xFFFu);
         g_nexcl++;
     }
-    TLOG("exe: %d read-only ranges excluded from search", g_nexcl);
+    TLOG("exe: %d ranges excluded from search", g_nexcl);
 }
 
 /* Remove [xs, xe) from the region list. */

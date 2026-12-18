@@ -294,9 +294,24 @@ public class TrainerPanel extends FrameLayout {
         root.addView(cols, colsLp);
 
         cols.addView(buildCheatColumn(), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
-        View gap = new View(getContext());
-        cols.addView(gap, new LinearLayout.LayoutParams(dp(14), 1));
-        cols.addView(buildSearchColumn(), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1.25f));
+        searchGap = new View(getContext());
+        cols.addView(searchGap, new LinearLayout.LayoutParams(dp(14), 1));
+        searchCol = buildSearchColumn();
+        cols.addView(searchCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1.25f));
+        applyManualVisibility();
+    }
+
+    /* The manual search is for experts; the smart switches are the normal way. */
+    private static boolean manualShown = false;
+    private View searchCol, searchGap, manualBox;
+    private Button btnManual;
+
+    private void applyManualVisibility() {
+        int v = manualShown ? View.VISIBLE : View.GONE;
+        if (searchCol != null) searchCol.setVisibility(v);
+        if (searchGap != null) searchGap.setVisibility(v);
+        if (manualBox != null) manualBox.setVisibility(v);
+        if (btnManual != null) btnManual.setText(manualShown ? "🔧 إخفاء البحث اليدوي" : "🔧 البحث اليدوي (للمتقدمين)");
     }
 
     private View buildCheatColumn() {
@@ -308,6 +323,23 @@ public class TrainerPanel extends FrameLayout {
         sv.addView(box);
 
         buildSmartSection(box);
+
+        btnManual = button("", COL_DIM);
+        btnManual.setOnClickListener(new OnClickListener() {
+            @Override public void onClick(View v) {
+                if (sfx != null) sfx.click();
+                manualShown = !manualShown;
+                applyManualVisibility();
+            }
+        });
+        box.addView(btnManual);
+
+        LinearLayout outerBox = box;
+        box = new LinearLayout(getContext());
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(0, dp(10), 0, 0);
+        outerBox.addView(box);
+        manualBox = box;
 
         box.addView(label("التفعيلات بالبحث", 15, COL_TEXT, true));
         TextView how = label("1) دوّر على القيمة من جهة اليسار  2) اضغط «ربط» على النتيجة  3) فعّل المفتاح هنا",
@@ -358,18 +390,111 @@ public class TrainerPanel extends FrameLayout {
     /* ================================================================ smart (engine-aware) cheats */
 
     /* Kept static so they survive closing the panel; the native rules keep running. */
-    private static boolean smartGod = false, smartSlow = false;
+    private static boolean smartGod = false, smartSlow = false, smartDT = false, smartOrbs = false, smartOneHit = false;
+
+    /* Native rule slots */
+    private static final int R_GOD = 0, R_SLOW = 1, R_DT = 2, R_DT2 = 3, R_ORBS = 4, R_ONEHIT = 5;
+
+    /** Names the engine might use for the Devil Trigger gauge; "!" parts are never touched. */
+    private static final String DT_PATTERN =
+            "*DevilTrigger*|*DTGauge*|*DevilGauge*|*DTPoints*|*DTMeter*|*DevilMeter*|*DTAmount*"
+            + "|!*Max*|!*Time*|!*Uses*|!*Received*|!*Buffer*|!*Denied*|!*Rate*|!*Cost*|!*Speed*"
+            + "|!*Scale*|!*Duration*|!*Delay*|!*Token*|!*Victim*|!*Health*";
+    private static final String DT_MAX = "Max*DevilTrigger*|*DevilTrigger*Max*|Max*DT*|*DT*Max*";
+    /** Red orb wallet; stats counters (received/used/pickups) and pickup values are left alone. */
+    private static final String ORB_PATTERN =
+            "*RedOrb*|!*Received*|!*Used*|!*Pickup*|!*FromEnemies*|!*Award*|!*Reward*|!*Value*"
+            + "|!*Amount*|!*Drop*|!*Mult*|!*Scale*|!*Chance*|!*Spawn*|!*Class*|!*Template*";
 
     public static boolean isSlowMo() { return smartSlow; }
 
     /** Used by the in-game 🐢 button; same effect as the switch in the panel. */
     public static void setSlowMo(boolean on) {
         smartSlow = on;
-        NativeEngineBridge.nativeUe3SetRule(1, on, NativeEngineBridge.UE3_WORLD, "TimeDilation", null, 0.5f);
+        NativeEngineBridge.nativeUe3SetRule(R_SLOW, on, NativeEngineBridge.UE3_WORLD, "TimeDilation", null, 0.5f);
         if (!on) {
             new Thread(() -> NativeEngineBridge.nativeUe3WriteOnce(NativeEngineBridge.UE3_WORLD, "TimeDilation", 1.0f),
                     "HellgateSlowOff").start();
         }
+    }
+
+    private static void setGod(boolean on) {
+        smartGod = on;
+        NativeEngineBridge.nativeUe3SetRule(R_GOD, on, NativeEngineBridge.UE3_PAWN, "Health", "HealthMax", 0f);
+    }
+
+    private static void setDT(boolean on) {
+        smartDT = on;
+        /* the gauge can live on the pawn or on the controller: watch both */
+        NativeEngineBridge.nativeUe3SetRuleEx(R_DT, on, NativeEngineBridge.UE3_PAWN, DT_PATTERN, DT_MAX, 0f,
+                NativeEngineBridge.UE3_MODE_KEEP_MAX);
+        NativeEngineBridge.nativeUe3SetRuleEx(R_DT2, on, NativeEngineBridge.UE3_CONTROLLER, DT_PATTERN, DT_MAX, 0f,
+                NativeEngineBridge.UE3_MODE_KEEP_MAX);
+    }
+
+    private static void setOrbs(boolean on) {
+        smartOrbs = on;
+        NativeEngineBridge.nativeUe3SetRuleEx(R_ORBS, on, NativeEngineBridge.UE3_SEARCH, ORB_PATTERN, null, 0f,
+                NativeEngineBridge.UE3_MODE_KEEP_MAX);
+    }
+
+    private static void setOneHit(boolean on) {
+        smartOneHit = on;
+        NativeEngineBridge.nativeUe3SetRuleEx(R_ONEHIT, on, NativeEngineBridge.UE3_ENEMIES, "Health", null, 1f,
+                NativeEngineBridge.UE3_MODE_CLAMP_MAX);
+    }
+
+    private final TextView[] smartStatus = new TextView[6];
+    private final Runnable statusTick = new Runnable() {
+        @Override public void run() {
+            updateSmartStatus();
+            if (isShown()) ui.postDelayed(this, 1000);
+        }
+    };
+
+    @Override protected void onAttachedToWindow() {
+        super.onAttachedToWindow();
+        ui.removeCallbacks(statusTick);
+        ui.post(statusTick);
+    }
+
+    @Override protected void onDetachedFromWindow() {
+        ui.removeCallbacks(statusTick);
+        super.onDetachedFromWindow();
+    }
+
+    @Override protected void onVisibilityChanged(View changed, int visibility) {
+        super.onVisibilityChanged(changed, visibility);
+        ui.removeCallbacks(statusTick);
+        if (visibility == View.VISIBLE) ui.post(statusTick);
+    }
+
+    private void updateSmartStatus() {
+        boolean[] on = { smartGod, smartSlow, smartDT, false, smartOrbs, smartOneHit };
+        for (int i = 0; i < smartStatus.length; i++) {
+            TextView t = smartStatus[i];
+            if (t == null) continue;
+            if (!on[i]) { t.setText("مطفي"); t.setTextColor(COL_DIM); continue; }
+            String st;
+            try { st = NativeEngineBridge.nativeUe3RuleStatus(i); } catch (Throwable e) { st = ""; }
+            if (i == R_DT) {
+                String st2;
+                try { st2 = NativeEngineBridge.nativeUe3RuleStatus(R_DT2); } catch (Throwable e) { st2 = ""; }
+                if (st == null || !st.startsWith("OK")) st = st2;
+            }
+            t.setText(statusText(st));
+            t.setTextColor(st != null && st.startsWith("OK") ? Color.rgb(120, 230, 140) : Color.rgb(255, 200, 90));
+        }
+    }
+
+    private static String statusText(String st) {
+        if (st == null || st.isEmpty()) return "…";
+        if (st.startsWith("OK")) return "✅ شغّال  ·  " + st.substring(2).trim();
+        if (st.startsWith("waiting")) return "⏳ ينتظر اللاعب (ادخل لمرحلة)";
+        if (st.startsWith("searching")) return "⏳ يدوّر…";
+        if (st.startsWith("starting")) return "⏳ يبدي…";
+        if (st.startsWith("not found")) return "⚠️ ما لكيته بهاي المرحلة — دوس «فحص المحرك» ودزلي النتيجة";
+        return st;
     }
 
     private void buildSmartSection(LinearLayout box) {
@@ -380,19 +505,19 @@ public class TrainerPanel extends FrameLayout {
         LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         slp.bottomMargin = dp(12);
-        sec.addView(label("⚡ تفعيلات ذكية (بدون بحث)", 15, COL_CRIMSON, true));
-        TextView hint = label("تقرا بيانات المحرك نفسه وتلكه اللاعب بالاسم. تجريبية: إذا ما اشتغلت اضغط «فحص المحرك» ودز النتيجة.",
+        sec.addView(label("⚡ الغشّات (تشتغل وحدها)", 15, COL_CRIMSON, true));
+        TextView hint = label("بس شغّل المفتاح وانت داخل مرحلة. تحت كل واحد يبين إذا اشتغل ✅ لو لا.",
                 11, COL_DIM, false);
         hint.setPadding(0, dp(2), 0, dp(6));
         sec.addView(hint);
 
-        sec.addView(smartSwitch("دم لا نهائي", smartGod, on -> {
-            smartGod = on;
-            NativeEngineBridge.nativeUe3SetRule(0, on, NativeEngineBridge.UE3_PAWN, "Health", "HealthMax", 0f);
-        }));
-        sec.addView(smartSwitch("إبطاء اللعب (نص السرعة)", smartSlow, TrainerPanel::setSlowMo));
+        sec.addView(smartSwitch("❤️ دم لا نهائي", smartGod, R_GOD, TrainerPanel::setGod));
+        sec.addView(smartSwitch("😈 Devil Trigger ما يخلص", smartDT, R_DT, TrainerPanel::setDT));
+        sec.addView(smartSwitch("🔴 Red Orbs ما تنقص (تشتري ببلاش)", smartOrbs, R_ORBS, TrainerPanel::setOrbs));
+        sec.addView(smartSwitch("💀 الأعداء يموتون بضربة", smartOneHit, R_ONEHIT, TrainerPanel::setOneHit));
+        sec.addView(smartSwitch("🐢 إبطاء اللعب (نص السرعة)", smartSlow, R_SLOW, TrainerPanel::setSlowMo));
 
-        Button diag = button("🧪 فحص المحرك", COL_VIOLET);
+        Button diag = button("🧪 فحص المحرك (دزلي النتيجة إذا شي ما اشتغل)", COL_VIOLET);
         diag.setOnClickListener(new OnClickListener() {
             @Override public void onClick(View v) { runEngineReport(); }
         });
@@ -405,10 +530,16 @@ public class TrainerPanel extends FrameLayout {
 
     private interface Toggle { void set(boolean on); }
 
-    private View smartSwitch(String title, boolean initial, final Toggle t) {
+    private View smartSwitch(String title, boolean initial, int statusSlot, final Toggle t) {
+        LinearLayout outer = new LinearLayout(getContext());
+        outer.setOrientation(LinearLayout.VERTICAL);
+        outer.setPadding(0, dp(4), 0, dp(6));
         LinearLayout row = new LinearLayout(getContext());
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(0, dp(4), 0, dp(4));
+        outer.addView(row);
+        TextView st = label(initial ? "…" : "مطفي", 11, COL_DIM, false);
+        outer.addView(st);
+        smartStatus[statusSlot] = st;
         row.addView(label(title, 14, COL_TEXT, true),
                 new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         Switch sw = new Switch(getContext());
@@ -417,10 +548,11 @@ public class TrainerPanel extends FrameLayout {
             @Override public void onCheckedChanged(CompoundButton b, boolean checked) {
                 if (sfx != null) sfx.click();
                 t.set(checked);
+                ui.postDelayed(statusTick, 300);
             }
         });
         row.addView(sw);
-        return row;
+        return outer;
     }
 
     private void runEngineReport() {
