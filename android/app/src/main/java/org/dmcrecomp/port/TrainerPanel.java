@@ -669,8 +669,6 @@ public class TrainerPanel extends FrameLayout {
 
         sec.addView(smartSwitch("❤️ دم لا نهائي", smartGod, R_GOD, TrainerPanel::setGod));
         sec.addView(smartSwitch("😈 Devil Trigger ما يخلص", smartDT, R_DT, TrainerPanel::setDT));
-        sec.addView(smartSwitch("🔴 Red Orbs = 999,999", smartOrbs, R_ORBS, on -> { if (!suppressOrbToggle) setOrbs(on); }));
-        sec.addView(smartSwitch("💀 الأعداء يموتون بضربة", smartOneHit, R_ONEHIT, TrainerPanel::setOneHit));
         sec.addView(smartSwitch("💥 دمج عالي (ضرباتك ×10)", smartDmg, R_DMG, this::setDamage));
         sec.addView(smartSwitch("🏆 رتبة SSS دائماً", smartStyle, R_STYLE, this::setStyle));
         sec.addView(smartSwitch("⭐ نقاط مهارات 99 (افتح كل الحركات)", smartPoints, R_POINTS, TrainerPanel::setPoints));
@@ -729,6 +727,7 @@ public class TrainerPanel extends FrameLayout {
             @Override public void run() {
                 String r;
                 try { r = NativeEngineBridge.nativeUe3Report(); } catch (Throwable e) { r = "error: " + e; }
+                r = r + movieLogTail();
                 final String text = r;
                 ui.post(new Runnable() {
                     @Override public void run() {
@@ -738,6 +737,29 @@ public class TrainerPanel extends FrameLayout {
                 });
             }
         });
+    }
+
+    /** Last movie / missing-file lines of the engine log (for menu videos that do not play). */
+    private String movieLogTail() {
+        java.io.File f = new java.io.File(getContext().getFilesDir(), "hellgate_engine.log");
+        if (!f.isFile()) return "";
+        java.util.ArrayDeque<String> keep = new java.util.ArrayDeque<>();
+        try (java.io.BufferedReader br = new java.io.BufferedReader(new java.io.FileReader(f))) {
+            String line;
+            while ((line = br.readLine()) != null) {
+                String low = line.toLowerCase(Locale.US);
+                if (low.contains("bink") || low.contains(".bik") || low.contains("movie")
+                        || (low.contains("vfs_miss") && !low.contains("core.int") && !low.contains("vergilhud"))) {
+                    keep.addLast(line.length() > 220 ? line.substring(0, 220) : line);
+                    if (keep.size() > 40) keep.removeFirst();
+                }
+            }
+        } catch (Exception e) {
+            return "\n--- movies ---\n(log: " + e + ")\n";
+        }
+        StringBuilder sb = new StringBuilder("\n--- movies ---\n");
+        for (String l : keep) sb.append(l).append('\n');
+        return sb.toString();
     }
 
     private void showReportDialog(final String text) {
