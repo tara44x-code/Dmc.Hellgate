@@ -247,6 +247,9 @@ public class LauncherActivity extends Activity
     private PerfHints perfHints;
     private Spinner spnResolution, spnShadows, spnTextures, spnAniso, spnPostFx, spnCloth, spnScreenMode;
     private LoopingVideoView splashVideo;
+    private View splashCover;
+    /** True from Start until the game is playable: the video covers splash + loading. */
+    private boolean splashVideoSession = false;
     private CheckBox chkSplashVideo;
     private static final int[] RES_HEIGHTS = { 0, 540, 630, 720, 810, 900, 1008, 1080 };
     private int hudStyle = 0;
@@ -1212,6 +1215,8 @@ public class LauncherActivity extends Activity
             return;
         }
         savePreferences();
+        /* video starts right away, before the engine shows its splash picture */
+        startSplashVideoSession();
 
         /* The launcher is portrait; the game must boot on a landscape layout. Rotate
          * first, then start the engine once the window is actually landscape. */
@@ -1422,7 +1427,7 @@ public class LauncherActivity extends Activity
             } else {
                 splashSurfaceView.setVisibility(View.GONE);
                 showSplashVideo(false);
-                if (!gameplayActive) {
+                if (!gameplayActive && !splashVideoSession) {
                     launcherContainer.setVisibility(View.VISIBLE);
                 }
             }
@@ -1641,6 +1646,7 @@ public class LauncherActivity extends Activity
         chkSplashVideo.setChecked(sp.getBoolean("splash_video", true));
         chkSplashVideo.setOnCheckedChangeListener((b, on) -> sp.edit().putBoolean("splash_video", on).apply());
         splashVideo = findViewById(R.id.splashVideo);
+        splashCover = findViewById(R.id.splashCover);
 
         /* ---- language ---- */
         final String[] langCodes = { "system", "en", "ar" };
@@ -1808,17 +1814,34 @@ public class LauncherActivity extends Activity
     }
 
     /** Dmc.Hellgate start-up video over the engine's Splash.bmp while the game loads. */
+    private void startSplashVideoSession() {
+        if (splashVideo == null || chkSplashVideo == null || !chkSplashVideo.isChecked()) return;
+        splashVideoSession = true;
+        if (splashCover != null) {
+            splashCover.setVisibility(View.VISIBLE);
+            splashCover.bringToFront();
+        }
+        splashVideo.setVolume(1f);
+        splashVideo.setVisibility(View.VISIBLE);
+        splashVideo.bringToFront();
+        splashVideo.setVideoResource(R.raw.hellgate_splash);
+        splashVideo.restart();
+    }
+
+    /** on=true: splash shown by the engine (video already running if enabled).
+     *  on=false: only ends the video when the game is playable or the launch failed. */
     private void showSplashVideo(boolean on) {
         if (splashVideo == null) return;
-        if (on && chkSplashVideo != null && chkSplashVideo.isChecked()) {
-            splashVideo.setVolume(1f);
-            splashVideo.setVisibility(View.VISIBLE);
-            splashVideo.setVideoResource(R.raw.hellgate_splash);
-            splashVideo.restart();
-        } else if (splashVideo.getVisibility() == View.VISIBLE) {
-            splashVideo.pausePlayback();
-            splashVideo.setVisibility(View.GONE);
+        if (on) {
+            if (!splashVideoSession) startSplashVideoSession();
+            return;
         }
+        if (!splashVideoSession) return;
+        if (!gameplayActive && launchBusy) return;          /* splash closed, still loading: keep video */
+        splashVideoSession = false;
+        splashVideo.pausePlayback();
+        splashVideo.setVisibility(View.GONE);
+        if (splashCover != null) splashCover.setVisibility(View.GONE);
     }
 
     /** Screen option: fill the whole panel (default) or keep 16:9 / 4:3 with black side bars. */

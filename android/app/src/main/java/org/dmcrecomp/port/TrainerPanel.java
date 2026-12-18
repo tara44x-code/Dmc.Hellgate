@@ -391,9 +391,65 @@ public class TrainerPanel extends FrameLayout {
 
     /* Kept static so they survive closing the panel; the native rules keep running. */
     private static boolean smartGod = false, smartSlow = false, smartDT = false, smartOrbs = false, smartOneHit = false;
+    private static boolean smartDmg = false, smartStyle = false, smartPoints = false, smartSpeed = false;
 
     /* Native rule slots */
     private static final int R_GOD = 0, R_SLOW = 1, R_DT = 2, R_DT2 = 3, R_ORBS = 4, R_ONEHIT = 5;
+    private static final int R_DMG = 6, R_STYLE = 7, R_POINTS = 8, R_SPEED = 9;
+
+    /* Names from the engine report (DmC's own objects). */
+    private static final String DMG_RULE = "@DVCombat_BehaviourDante|DVCombat_BehaviourVergil|DVCombat_Behaviour*Player*"
+            + "@m_StyleDamageDealtMultiplier";
+    private static final String STYLE_RULE = "@DVStyleSystem@*StylePoints*|!*Max*|!*Debug*|!*Gained*|!*Last*|!*Mult*"
+            + "|!*Previous*|!*Bonus*";
+    private static final String POINTS_RULE = "@DVGamerProfile@m_iUnspentUpgradePoints";
+
+    /** Rules on many objects have no "write once": hold the normal value for a moment, then stop. */
+    private void restoreThenOff(final int slot, final String prop, final float normal) {
+        NativeEngineBridge.nativeUe3SetRuleEx(slot, true, NativeEngineBridge.UE3_SEARCH, prop, null, normal,
+                NativeEngineBridge.UE3_MODE_SET);
+        ui.postDelayed(() -> {
+            boolean stillOff = (slot == R_DMG && !smartDmg) || (slot == R_STYLE && !smartStyle);
+            if (stillOff) NativeEngineBridge.nativeUe3SetRule(slot, false, 0, null, null, 0f);
+        }, 4000);
+    }
+
+    private void setDamage(boolean on) {
+        smartDmg = on;
+        if (on) {
+            NativeEngineBridge.nativeUe3SetRuleEx(R_DMG, true, NativeEngineBridge.UE3_SEARCH, DMG_RULE, null, 10f,
+                    NativeEngineBridge.UE3_MODE_SET);
+        } else {
+            restoreThenOff(R_DMG, DMG_RULE, 1f);
+        }
+    }
+
+    private void setStyle(boolean on) {
+        smartStyle = on;
+        if (on) {
+            /* just under the maximum (3280 points = SSS) so the rank never drops */
+            NativeEngineBridge.nativeUe3SetRuleEx(R_STYLE, true, NativeEngineBridge.UE3_SEARCH, STYLE_RULE, null, 3270f,
+                    NativeEngineBridge.UE3_MODE_SET);
+        } else {
+            NativeEngineBridge.nativeUe3SetRule(R_STYLE, false, 0, null, null, 0f);
+        }
+    }
+
+    private static void setPoints(boolean on) {
+        smartPoints = on;
+        NativeEngineBridge.nativeUe3SetRuleEx(R_POINTS, on, NativeEngineBridge.UE3_SEARCH, POINTS_RULE, null, 99f,
+                NativeEngineBridge.UE3_MODE_SET);
+    }
+
+    private static void setSpeed(boolean on) {
+        smartSpeed = on;
+        /* Dante's own clock: he moves and attacks 1.5x while the world keeps its speed */
+        NativeEngineBridge.nativeUe3SetRule(R_SPEED, on, NativeEngineBridge.UE3_PAWN, "CustomTimeDilation", null, 1.5f);
+        if (!on) {
+            new Thread(() -> NativeEngineBridge.nativeUe3WriteOnce(NativeEngineBridge.UE3_PAWN, "CustomTimeDilation", 1.0f),
+                    "HellgateSpeedOff").start();
+        }
+    }
 
     /** Names the engine might use for the Devil Trigger gauge; "!" parts are never touched. */
     private static final String DT_PATTERN =
@@ -543,7 +599,7 @@ public class TrainerPanel extends FrameLayout {
                 NativeEngineBridge.UE3_MODE_CLAMP_MAX);
     }
 
-    private final TextView[] smartStatus = new TextView[6];
+    private final TextView[] smartStatus = new TextView[10];
     private final Runnable statusTick = new Runnable() {
         @Override public void run() {
             updateSmartStatus();
@@ -569,7 +625,8 @@ public class TrainerPanel extends FrameLayout {
     }
 
     private void updateSmartStatus() {
-        boolean[] on = { smartGod, smartSlow, smartDT, false, smartOrbs, smartOneHit };
+        boolean[] on = { smartGod, smartSlow, smartDT, false, smartOrbs, smartOneHit,
+                smartDmg, smartStyle, smartPoints, smartSpeed };
         for (int i = 0; i < smartStatus.length; i++) {
             TextView t = smartStatus[i];
             if (t == null) continue;
@@ -614,6 +671,10 @@ public class TrainerPanel extends FrameLayout {
         sec.addView(smartSwitch("😈 Devil Trigger ما يخلص", smartDT, R_DT, TrainerPanel::setDT));
         sec.addView(smartSwitch("🔴 Red Orbs = 999,999", smartOrbs, R_ORBS, on -> { if (!suppressOrbToggle) setOrbs(on); }));
         sec.addView(smartSwitch("💀 الأعداء يموتون بضربة", smartOneHit, R_ONEHIT, TrainerPanel::setOneHit));
+        sec.addView(smartSwitch("💥 دمج عالي (ضرباتك ×10)", smartDmg, R_DMG, this::setDamage));
+        sec.addView(smartSwitch("🏆 رتبة SSS دائماً", smartStyle, R_STYLE, this::setStyle));
+        sec.addView(smartSwitch("⭐ نقاط مهارات 99 (افتح كل الحركات)", smartPoints, R_POINTS, TrainerPanel::setPoints));
+        sec.addView(smartSwitch("⚡ دانتي أسرع ×1.5", smartSpeed, R_SPEED, TrainerPanel::setSpeed));
         sec.addView(smartSwitch("🐢 إبطاء اللعب (نص السرعة)", smartSlow, R_SLOW, TrainerPanel::setSlowMo));
 
         smartMsgView = label("", 13, COL_TEXT, true);

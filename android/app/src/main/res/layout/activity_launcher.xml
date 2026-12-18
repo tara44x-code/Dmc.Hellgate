@@ -19,6 +19,16 @@
         android:layout_height="match_parent"
         android:visibility="gone" />
 
+    <!-- Layer 1a: black cover so the UE3 splash picture never flashes before the video -->
+    <View
+        android:id="@+id/splashCover"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="#000000"
+        android:clickable="true"
+        android:focusable="false"
+        android:visibility="gone" />
+
     <!-- Layer 1b: Dmc.Hellgate start-up video shown instead of the UE3 splash picture -->
     <org.dmcrecomp.port.LoopingVideoView
         android:id="@+id/splashVideo"
