@@ -1842,11 +1842,11 @@ public class LauncherActivity extends Activity
         hudEditBar.addView(save);
         bigger.setEnabled(false);
         smaller.setEnabled(false);
+        /* centre of the screen: the top row holds the pause / menu buttons */
         FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
-                Gravity.TOP | Gravity.CENTER_HORIZONTAL);
-        lp.topMargin = (int) (12 * d);
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER);
         root.addView(hudEditBar, lp);
+        hudEditBar.setTranslationZ(dpf(30));       /* above the raised HUD, or its buttons can't be tapped */
         touchGamepadOverlay.setEditMode(true, () -> {
             boolean s = touchGamepadOverlay.hasEditSelection();
             bigger.setEnabled(s);

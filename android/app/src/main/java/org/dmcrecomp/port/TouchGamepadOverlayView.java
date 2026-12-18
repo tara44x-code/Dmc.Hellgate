@@ -849,7 +849,7 @@ public class TouchGamepadOverlayView extends View {
     protected void onDraw(Canvas canvas) {
         super.onDraw(canvas);
         if (stickRadius <= 1.0f) return;
-        if (editMode) canvas.drawColor(Color.argb(170, 6, 2, 10));
+        if (editMode) canvas.drawColor(Color.argb(235, 6, 2, 10));   /* hide the launcher behind */
 
         long now = SystemClock.uptimeMillis();
         int liveStance = computeEffectiveStance(now);
