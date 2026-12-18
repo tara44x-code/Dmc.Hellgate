@@ -7,7 +7,8 @@
  *
  * Safety:
  *   - Only regions that /proc/self/maps reports as readable+writable inside the arena are touched.
- *   - Reads and writes go through /proc/self/mem (pread/pwrite), which return an error instead
+ *   - Reads and writes go through /proc/self/mem, or process_vm_readv/writev on our own pid
+ *     where the device blocks that file. Both return an error instead
  *     of crashing if a page disappears between the maps snapshot and the access. If that file
  *     cannot be opened, access falls back to direct loads/stores, still limited to rw regions.
  *   - All state is guarded by one mutex; scans run on the caller's (Java background) thread,
@@ -27,6 +28,8 @@
 #include <string.h>
 #include <sys/mman.h>
 #include <sys/resource.h>
+#include <sys/syscall.h>
+#include <sys/uio.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -75,22 +78,126 @@ static int       g_lock_thread_started = 0;
 
 /* ------------------------------------------------------------------ memory access */
 
+static int g_memfd_errno = 0;
+static int g_vm_ok = -2;                    /* process_vm_readv on ourselves: -2 untried, 0 no, 1 yes */
+static int g_vm_errno = 0;
+
 static int memfd(void) {
+#ifdef HG_TEST_NO_MEMFD
+    if (g_memfd == -2) { g_memfd = -1; g_memfd_errno = EACCES; }
+#endif
     if (g_memfd == -2) {
         g_memfd = open("/proc/self/mem", O_RDWR | O_CLOEXEC);
         if (g_memfd < 0) {
-            TLOG("/proc/self/mem unavailable (errno %d), using direct access", errno);
+            g_memfd_errno = errno;
+            TLOG("/proc/self/mem unavailable (errno %d), trying process_vm_readv", errno);
             g_memfd = -1;
         }
     }
     return g_memfd;
 }
 
+/* Some devices refuse /proc/self/mem to apps. process_vm_readv/writev on our own pid does
+ * the same job (returns EFAULT instead of crashing on an unmapped page). */
+static ssize_t vm_rw(int write, uintptr_t addr, void *buf, size_t len) {
+    struct iovec local = { buf, len }, remote = { (void *)addr, len };
+    long r = write ? syscall(__NR_process_vm_writev, getpid(), &local, 1UL, &remote, 1UL, 0UL)
+                   : syscall(__NR_process_vm_readv,  getpid(), &local, 1UL, &remote, 1UL, 0UL);
+    return (ssize_t)r;
+}
+
+static int vm_available(void) {
+#ifdef HG_TEST_NO_VM
+    if (g_vm_ok == -2) { g_vm_ok = 0; g_vm_errno = ENOSYS; }
+#endif
+    if (g_vm_ok == -2) {
+        uint32_t probe = 0x48474154u, out = 0;
+        ssize_t r = vm_rw(0, (uintptr_t)&probe, &out, 4);
+        if (r == 4 && out == probe) {
+            g_vm_ok = 1;
+        } else {
+            g_vm_ok = 0;
+            g_vm_errno = errno;
+            TLOG("process_vm_readv unavailable (errno %d), using direct access", errno);
+        }
+    }
+    return g_vm_ok;
+}
+
+/* Readable anonymous host ranges from the last maps walk, for the direct-access fallback. */
+#define MAX_RANGES 16384
+typedef struct { uintptr_t s, e; char w; } hrange_t;
+static hrange_t g_hr[MAX_RANGES];
+static int      g_nhr = 0;
+
+static int host_range_ok(uintptr_t a, size_t len, int need_write) {
+    int lo = 0, hi = g_nhr - 1, i = -1;
+    while (lo <= hi) {
+        int m = (lo + hi) / 2;
+        if (a < g_hr[m].s) hi = m - 1;
+        else if (a >= g_hr[m].e) lo = m + 1;
+        else { i = m; break; }
+    }
+    if (i < 0) return 0;
+    uintptr_t end = a + len;
+    for (;;) {
+        if (need_write && !g_hr[i].w) return 0;
+        if (end <= g_hr[i].e) return 1;
+        if (i + 1 >= g_nhr || g_hr[i + 1].s != g_hr[i].e) return 0;
+        i++;
+    }
+}
+
 static int host_read(uintptr_t addr, void *dst, size_t len) {
     int fd = memfd();
-    if (fd < 0) return -1;
-    ssize_t r = pread(fd, dst, len, (off_t)addr);
-    return (r == (ssize_t)len) ? 0 : -1;
+    if (fd >= 0) {
+        ssize_t r = pread(fd, dst, len, (off_t)addr);
+        if (r == (ssize_t)len) return 0;
+    }
+    if (vm_available()) {
+        return (vm_rw(0, addr, dst, len) == (ssize_t)len) ? 0 : -1;
+    }
+    if (!host_range_ok(addr, len, 0)) return -1;
+    memcpy(dst, (const void *)addr, len);
+    return 0;
+}
+
+static int host_write(uintptr_t addr, const void *src, size_t len) {
+    int fd = memfd();
+    if (fd >= 0) {
+        ssize_t r = pwrite(fd, src, len, (off_t)addr);
+        if (r == (ssize_t)len) return 0;
+    }
+    if (vm_available()) {
+        return (vm_rw(1, addr, (void *)src, len) == (ssize_t)len) ? 0 : -1;
+    }
+    if (!host_range_ok(addr, len, 1)) return -1;
+    memcpy((void *)addr, src, len);
+    return 0;
+}
+
+/* Walk /proc/self/maps, remember readable anonymous ranges (sorted, as the kernel lists them). */
+static void load_host_ranges(void) {
+    FILE *f = fopen("/proc/self/maps", "re");
+    g_nhr = 0;
+    if (!f) return;
+    char line[512];
+    while (fgets(line, sizeof(line), f) && g_nhr < MAX_RANGES) {
+        unsigned long long s0 = 0, e0 = 0, off = 0;
+        char perms[8] = {0}, dev[16] = {0};
+        unsigned long ino = 0;
+        int pathpos = 0;
+        if (sscanf(line, "%llx-%llx %7s %llx %15s %lu %n", &s0, &e0, perms, &off, dev, &ino, &pathpos) < 6) continue;
+        if (perms[0] != 'r') continue;
+        const char *path = pathpos > 0 ? line + pathpos : "";
+        int anon = (ino == 0) && (path[0] == '\n' || path[0] == 0 || strncmp(path, "[anon:", 6) == 0);
+        if (!anon) continue;
+        g_hr[g_nhr].s = (uintptr_t)s0;
+        g_hr[g_nhr].e = (uintptr_t)e0;
+        g_hr[g_nhr].w = (perms[1] == 'w');
+        g_nhr++;
+    }
+    fclose(f);
 }
 
 /*
@@ -104,6 +211,7 @@ static int host_read(uintptr_t addr, void *dst, size_t len) {
 static uint8_t *find_arena(void) {
     uint8_t **sym = (uint8_t **)dlsym(RTLD_DEFAULT, "g_guest_mem");
     if (sym && *sym) return *sym;
+    load_host_ranges();
 
     FILE *f = fopen("/proc/self/maps", "re");
     if (!f) return NULL;
@@ -170,31 +278,20 @@ static int in_regions(uint32_t va, uint32_t len) {
 
 static int guest_read(uint32_t va, void *dst, uint32_t len) {
     if (!g_guest_mem) return -1;
-    int fd = memfd();
-    if (fd >= 0) {
-        ssize_t r = pread(fd, dst, len, (off_t)(uintptr_t)(g_guest_mem + va));
-        return (r == (ssize_t)len) ? 0 : -1;
-    }
-    if (!in_regions(va, len)) return -1;
-    memcpy(dst, g_guest_mem + va, len);
-    return 0;
+    if (memfd() < 0 && !vm_available() && !in_regions(va, len)) return -1;
+    return host_read((uintptr_t)(g_guest_mem + va), dst, len);
 }
 
 static int guest_write(uint32_t va, const void *src, uint32_t len) {
     if (!g_guest_mem || !in_regions(va, len)) return -1;
-    int fd = memfd();
-    if (fd >= 0) {
-        ssize_t r = pwrite(fd, src, len, (off_t)(uintptr_t)(g_guest_mem + va));
-        if (r == (ssize_t)len) return 0;
-    }
-    memcpy(g_guest_mem + va, src, len);   /* still inside a rw region */
-    return 0;
+    return host_write((uintptr_t)(g_guest_mem + va), src, len);
 }
 
 /* Rebuild the list of readable+writable guest regions from /proc/self/maps. */
 static int refresh_regions(void) {
     g_nregions = 0;
     if (ensure_arena() != 0) return -1;
+    if (memfd() < 0 && !vm_available()) load_host_ranges();   /* keep the direct fallback fresh */
     FILE *f = fopen("/proc/self/maps", "re");
     if (!f) return -1;
     uintptr_t base = (uintptr_t)g_guest_mem;
@@ -551,10 +648,12 @@ int tr_write(uint32_t va, const void *src, uint32_t len) {
 
 /* One-line diagnostics for reports: arena base and readable guest regions. */
 const char *trainer_arena_info(void) {
-    static char b[96];
+    static char b[160];
     pthread_mutex_lock(&g_tmu);
     refresh_regions();
-    snprintf(b, sizeof(b), "arena=%p regions=%d memfd=%d", (void *)g_guest_mem, g_nregions, g_memfd);
+    vm_available();
+    snprintf(b, sizeof(b), "arena=%p regions=%d memfd=%d/%d vm=%d/%d anon=%d",
+             (void *)g_guest_mem, g_nregions, g_memfd, g_memfd_errno, g_vm_ok, g_vm_errno, g_nhr);
     pthread_mutex_unlock(&g_tmu);
     return b;
 }
