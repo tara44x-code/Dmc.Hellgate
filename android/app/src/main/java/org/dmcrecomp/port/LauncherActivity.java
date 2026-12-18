@@ -1628,6 +1628,7 @@ public class LauncherActivity extends Activity
             Toast.makeText(this, on ? R.string.slow_on : R.string.slow_off, Toast.LENGTH_SHORT).show();
         });
         updateSlowFab();
+        pinInGameLayers();
 
         chkHideWithController = findViewById(R.id.chkHideWithController);
         chkHideWithController.setChecked(sp.getBoolean(KEY_HIDE_PAD, true));
@@ -1768,6 +1769,17 @@ public class LauncherActivity extends Activity
         if (txtFpsCounter != null) txtFpsCounter.setVisibility(clean ? View.GONE : View.VISIBLE);
     }
 
+    private float dpf(float v) { return v * getResources().getDisplayMetrics().density; }
+
+    /** In-game buttons and the trainer always sit above the touch HUD, whatever the order. */
+    private void pinInGameLayers() {
+        float z = dpf(12);
+        for (View v : new View[] { btnTrainerFab, btnScreenshotFab, btnSlowFab, txtFpsCounter }) {
+            if (v != null) v.setTranslationZ(z);
+        }
+        if (trainerHost != null) trainerHost.setTranslationZ(dpf(20));
+    }
+
     private float gyroSensValue() {
         return seekGyroSens == null ? 1f : 0.2f + seekGyroSens.getProgress() * 0.1f;
     }
@@ -1799,7 +1811,9 @@ public class LauncherActivity extends Activity
     private void openHudEditor() {
         if (gameplayActive || touchGamepadOverlay == null) return;
         touchGamepadOverlay.setVisibility(View.VISIBLE);
-        touchGamepadOverlay.bringToFront();
+        /* raise with Z instead of bringToFront(): reordering children for good put the HUD
+         * above the trainer / screenshot buttons and swallowed their taps */
+        touchGamepadOverlay.setTranslationZ(dpf(6));
         applyHudLayout();
         FrameLayout root = (FrameLayout) touchGamepadOverlay.getParent();
         final float d = getResources().getDisplayMetrics().density;
@@ -1870,6 +1884,7 @@ public class LauncherActivity extends Activity
             ((ViewGroup) hudEditBar.getParent()).removeView(hudEditBar);
             hudEditBar = null;
         }
+        touchGamepadOverlay.setTranslationZ(0f);
         if (!gameplayActive) touchGamepadOverlay.setVisibility(View.GONE);
         return true;
     }
@@ -1880,11 +1895,11 @@ public class LauncherActivity extends Activity
         splashVideoSession = true;
         if (splashCover != null) {
             splashCover.setVisibility(View.VISIBLE);
-            splashCover.bringToFront();
+            splashCover.setTranslationZ(dpf(40));
         }
         splashVideo.setVolume(1f);
         splashVideo.setVisibility(View.VISIBLE);
-        splashVideo.bringToFront();
+        splashVideo.setTranslationZ(dpf(41));
         splashVideo.setVideoResource(R.raw.hellgate_splash);
         splashVideo.restart();
     }
@@ -1902,7 +1917,8 @@ public class LauncherActivity extends Activity
         splashVideoSession = false;
         splashVideo.pausePlayback();
         splashVideo.setVisibility(View.GONE);
-        if (splashCover != null) splashCover.setVisibility(View.GONE);
+        splashVideo.setTranslationZ(0f);
+        if (splashCover != null) { splashCover.setVisibility(View.GONE); splashCover.setTranslationZ(0f); }
     }
 
     /** Screen option: fill the whole panel (default) or keep 16:9 / 4:3 with black side bars. */
