@@ -47,6 +47,7 @@ typedef struct { uint32_t ptr; uint32_t idx; } pair_t;
 
 static pthread_mutex_t g_umu = PTHREAD_MUTEX_INITIALIZER;
 static char g_status[320] = "not started";
+static char g_calib_dump[1200] = "";
 
 static uint32_t  g_names_data = 0, g_names_num = 0;
 static uint32_t  g_n = 0;            /* objects in snapshot (non-null) */
@@ -185,6 +186,16 @@ static int take_snapshot(int with_headers) {
 
 /* ------------------------------------------------------------------ calibration */
 
+/* True if object i is a property object (its class name ends with "Property"). */
+static int prop_type_name_ends_property(uint32_t i) {
+    int64_t ci = index_of(g_class[i]);
+    if (ci < 0) return 0;
+    char b[72];
+    if (name_text(g_name[ci], b, sizeof(b)) <= 0) return 0;
+    size_t n = strlen(b);
+    return n > 8 && !strcmp(b + n - 8, "Property");
+}
+
 static int calibrate(void) {
     if (L.ok) return 0;
     if (take_snapshot(0) <= 0) return -1;
@@ -235,26 +246,49 @@ static int calibrate(void) {
     /* Fill the header caches with the calibrated layout. */
     if (take_snapshot(1) <= 0) return -1;
 
-    /* UProperty::Offset: in class Object, ObjectFlags lives at 8 and HashNext at 0x10. */
-    int64_t nObject = name_index("Object"), nFlags = name_index("ObjectFlags"), nHash = name_index("HashNext");
-    uint32_t pf = 0, ph = 0;
-    for (uint32_t i = 0; i < g_n && (!pf || !ph); i++) {
-        if ((int64_t)g_name[i] != nFlags && (int64_t)g_name[i] != nHash) continue;
-        int64_t oi = index_of(g_outer[i]);
-        if (oi < 0 || (int64_t)g_name[oi] != nObject) continue;
-        if ((int64_t)g_name[i] == nFlags) pf = g_ptr[i]; else ph = g_ptr[i];
+    /* UProperty::Offset. Class Object declares Outer, Name and Class as script properties, and
+     * their offsets are exactly the header fields calibrated above, so the field of UProperty
+     * that holds those three numbers is its Offset. (DmC's UObject has HashNext at 4, not at
+     * 0x10 as in later UE3 builds, so fixed field values cannot be trusted.) */
+    int64_t nObject = name_index("Object");
+    const char *pn[4] = { "Outer", "Name", "Class", "ObjectFlags" };
+    uint32_t want[4] = { L.off_outer, L.off_name, L.off_class, 8u };
+    uint32_t pobj[4] = { 0, 0, 0, 0 };
+    int64_t pidx[4];
+    for (int k = 0; k < 4; k++) pidx[k] = name_index(pn[k]);
+    for (uint32_t i = 0; i < g_n; i++) {
+        for (int k = 0; k < 4; k++) {
+            if (pobj[k] || pidx[k] < 0 || (int64_t)g_name[i] != pidx[k]) continue;
+            int64_t oi = index_of(g_outer[i]);
+            if (oi < 0 || (int64_t)g_name[oi] != nObject) continue;
+            if (prop_type_name_ends_property(i)) pobj[k] = g_ptr[i];
+        }
     }
+    int nprops = 0;
+    for (int k = 0; k < 4; k++) if (pobj[k]) nprops++;
     L.off_poff = 0;
-    if (pf && ph) {
-        for (uint32_t p = 0x38; p <= 0xC0; p += 4) {
-            if (r32(pf + p) == 8u && r32(ph + p) == 0x10u) { L.off_poff = p; break; }
+    int best_votes = 0;
+    for (uint32_t p = 0x2C; p <= 0x100 && nprops >= 2; p += 4) {
+        int votes = 0;
+        for (int k = 0; k < 4; k++) if (pobj[k] && want[k] && r32(pobj[k] + p) == want[k]) votes++;
+        if (votes > best_votes) { best_votes = votes; L.off_poff = p; }
+    }
+    if (best_votes < 2) L.off_poff = 0;
+    {   /* raw words of the Object properties, shown in the report if calibration fails */
+        size_t dl = 0;
+        g_calib_dump[0] = 0;
+        for (int k = 0; k < 4; k++) {
+            dl += (size_t)snprintf(g_calib_dump + dl, sizeof(g_calib_dump) - dl, "%s@%08X:", pn[k], pobj[k]);
+            for (uint32_t q = 0x2C; pobj[k] && q < 0x90 && dl < sizeof(g_calib_dump) - 12; q += 4)
+                dl += (size_t)snprintf(g_calib_dump + dl, sizeof(g_calib_dump) - dl, " %X", r32(pobj[k] + q));
+            if (dl < sizeof(g_calib_dump) - 2) { g_calib_dump[dl++] = '\n'; g_calib_dump[dl] = 0; }
         }
     }
     L.ok = (L.off_name && L.off_outer && L.off_poff && (uint32_t)cls_ok > sample * 9u / 10u);
     snprintf(g_status, sizeof(g_status),
-             "objects=%u names=%u name@0x%X outer@0x%X class@0x%X(%d/%u) super@0x%X prop.offset@0x%X %s",
+             "objects=%u names=%u name@0x%X outer@0x%X class@0x%X(%d/%u) super@0x%X prop.offset@0x%X(%d/%d) %s",
              g_n, g_names_num, L.off_name, L.off_outer, L.off_class, cls_ok, sample, L.off_super,
-             L.off_poff, L.ok ? "OK" : "NOT CALIBRATED");
+             L.off_poff, best_votes, nprops, L.ok ? "OK" : "NOT CALIBRATED");
     ULOG("%s", g_status);
     return L.ok ? 0 : -1;
 }
@@ -808,6 +842,7 @@ int ue3_report(char *out, int cap) {
     L.ok = 0;                                     /* recalibrate for each report */
     int ok = calibrate();
     len += (size_t)snprintf(out + len, (size_t)cap - len, "%s\n", g_status);
+    if (ok != 0 && g_calib_dump[0]) len += (size_t)snprintf(out + len, (size_t)cap - len, "%s", g_calib_dump);
     if (ok == 0) {
         refresh_targets();
         report_object(out, (size_t)cap, &len, "Pawn", g_tgt[TGT_PAWN]);

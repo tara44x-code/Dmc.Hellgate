@@ -357,8 +357,20 @@ static int in_regions(uint32_t va, uint32_t len) {
 
 static int guest_read(uint32_t va, void *dst, uint32_t len) {
     if (!g_guest_mem) return -1;
-    if (memfd() < 0 && !vm_available() && !in_regions(va, len)) return -1;
-    return host_read((uintptr_t)(g_guest_mem + va), dst, len);
+    uintptr_t h = (uintptr_t)(g_guest_mem + va);
+    if (memfd() < 0 && !vm_available() && !host_range_ok(h, len, 0)) {
+        /* direct-access fallback: memory may have been mapped since the last maps walk.
+         * Reads are not limited to the search regions (exe globals are readable). */
+        static struct timespec last;
+        struct timespec now;
+        clock_gettime(CLOCK_MONOTONIC, &now);
+        long ms = (now.tv_sec - last.tv_sec) * 1000L + (now.tv_nsec - last.tv_nsec) / 1000000L;
+        if (ms < 500) return -1;
+        last = now;
+        load_host_ranges();
+        if (!host_range_ok(h, len, 0)) return -1;
+    }
+    return host_read(h, dst, len);
 }
 
 static int guest_write(uint32_t va, const void *src, uint32_t len) {
