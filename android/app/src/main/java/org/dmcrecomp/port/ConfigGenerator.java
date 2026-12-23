@@ -123,7 +123,7 @@ public final class ConfigGenerator {
                 maxLodChar      = 2048;
                 lodBiasWorld    = 0;
                 lodBiasChar     = 0;
-                lodBiasEffects  = lowFx ? 1 : 0;
+                lodBiasEffects  = 0;
                 poolSize        = 512;
                 maxAnisotropy   = lowFx ? 4 : 8;
                 maxShadowRes    = lowFx ? 256 : 1024;
@@ -138,7 +138,7 @@ public final class ConfigGenerator {
                 maxLodChar      = 2048;
                 lodBiasWorld    = 0;
                 lodBiasChar     = 0;
-                lodBiasEffects  = lowFx ? 1 : 0;
+                lodBiasEffects  = 0;
                 poolSize        = 384;
                 maxAnisotropy   = lowFx ? 2 : 4;
                 maxShadowRes    = lowFx ? 256 : 512;
@@ -153,7 +153,7 @@ public final class ConfigGenerator {
                 maxLodChar      = 1024;
                 lodBiasWorld    = 2;
                 lodBiasChar     = 1;
-                lodBiasEffects  = 1;
+                lodBiasEffects  = 0;
                 poolSize        = 192;
                 maxAnisotropy   = 2;
                 maxShadowRes    = 256;
@@ -169,7 +169,7 @@ public final class ConfigGenerator {
                 maxLodChar      = 1024;
                 lodBiasWorld    = 1;
                 lodBiasChar     = 0;
-                lodBiasEffects  = 1;
+                lodBiasEffects  = 0;
                 poolSize        = 256;
                 maxAnisotropy   = lowFx ? 2 : 4;
                 maxShadowRes    = lowFx ? 256 : 512;
@@ -185,7 +185,9 @@ public final class ConfigGenerator {
         final boolean enableHeavyPostFx = !lowFx;
         final int detailMode            = lowFx ? 1 : 2;
         final int skelMeshLodBias       = isUltra ? 1 : 0;
-        final int particleLodBias       = lowFx ? 1 : 0;
+        /* upstream v0.7.13 fix: keep the top particle / effect mips on every preset, or
+         * gunfire sparks and impact sprites turn into blocky neon squares */
+        final int particleLodBias       = 0;
         final String maxDrawDistScale   = isUltra ? "0.85" : "1";
         final String apexLodBudget      = enableApexCloth ? "1000000000000000000000.0" : "0.0";
 
@@ -263,7 +265,8 @@ public final class ConfigGenerator {
         sysOverrides.put("TEXTUREGROUP_CharacterNormalMap", texGroup(maxLodChar, lodBiasChar, "aniso", null));
         sysOverrides.put("TEXTUREGROUP_Weapon", texGroup(maxLodChar, lodBiasChar, "aniso", null));
         sysOverrides.put("TEXTUREGROUP_WeaponNormalMap", texGroup(maxLodChar, lodBiasChar, "aniso", null));
-        sysOverrides.put("TEXTUREGROUP_Effects", texGroup(maxLodWorld, lodBiasEffects, "linear", null));
+        sysOverrides.put("TEXTUREGROUP_Effects", texGroup(4096, lodBiasEffects, "linear", null));
+        sysOverrides.put("TEXTUREGROUP_EffectsNotFiltered", texGroup(4096, lodBiasEffects, "aniso", null));
         sysOverrides.put("TEXTUREGROUP_Lightmap", texGroup(maxLodWorld, lodBiasWorld, "aniso", null));
         sysOverrides.put("TEXTUREGROUP_Shadowmap", texGroup(maxLodWorld, lodBiasWorld, "aniso", "NumStreamedMips=3"));
 

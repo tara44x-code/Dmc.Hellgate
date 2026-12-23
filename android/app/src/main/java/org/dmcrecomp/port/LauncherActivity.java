@@ -1410,10 +1410,6 @@ public class LauncherActivity extends Activity
                 /* remembered for the crash report of this session */
                 fpsHandler.postDelayed(() -> hgPrefs().edit()
                         .putString("last_session_info", NativeEngineBridge.stackHookSummary()).apply(), 3000L);
-                /* intro logos are over by now: let menu movies (upgrade previews) play again */
-                if (chkSkipMovies != null && chkSkipMovies.isChecked()) {
-                    fpsHandler.postDelayed(NativeEngineBridge::enableMenuMovies, 20000L);
-                }
                 startGyro();
                 startFpsOverlay();
                 txtEngineStatus.setText(message);

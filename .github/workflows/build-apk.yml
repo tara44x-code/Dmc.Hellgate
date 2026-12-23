@@ -1,6 +1,6 @@
 # Builds the Dmc.Hellgate APK on GitHub, without game files:
 #   - the engine libraries (libDmCRecomp.so and its hooks) come from the upstream DMC-Android
-#     v0.7.11 release APK, checked against its published SHA-256;
+#     v0.7.13 release APK, checked against its published SHA-256;
 #   - this repo adds the launcher, theme, sounds and the trainer library on top.
 # The APK is attached to the "latest" release, so the download link never changes:
 #   https://github.com/<owner>/<repo>/releases/download/latest/Dmc.Hellgate.apk
@@ -24,8 +24,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 40
     env:
-      UPSTREAM_APK_URL: https://github.com/sindufha/DMC-Android/releases/download/v0.7.11/DmC-Recomp-v0.7.11-arm64-v8a.apk
-      UPSTREAM_APK_SHA256: 85dbfbaaf762cb4e22cfb251332956154d0c78b0c64daad1abb74f7059aad2dc
+      UPSTREAM_APK_URL: https://github.com/sindufha/DMC-Android/releases/download/v0.7.13/DmC-Recomp-v0.7.13-arm64-v8a.apk
+      UPSTREAM_APK_SHA256: 779e936095cd1e6f1f2896b2f439aae83f755cd7a80ba66db59a52bd203ad93d
       NDK_VERSION: 27.1.12297006
     steps:
       - uses: actions/checkout@v4
@@ -95,4 +95,4 @@ jobs:
           gh release delete latest --cleanup-tag -y || true
           gh release create latest out/Dmc.Hellgate.apk out/Dmc.Hellgate.apk.sha256 out/version.json \
             --title "Dmc.Hellgate ${VER} (build ${{ github.run_number }})" \
-            --notes "Download Dmc.Hellgate.apk on the tablet and install it. Built from ${GITHUB_SHA::7}. Engine libraries from DMC-Android v0.7.11 (verified SHA-256). You still need your own game files."
+            --notes "Download Dmc.Hellgate.apk on the tablet and install it. Built from ${GITHUB_SHA::7}. Engine libraries from DMC-Android v0.7.13 (verified SHA-256). You still need your own game files."
